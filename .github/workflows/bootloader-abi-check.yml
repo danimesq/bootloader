@@ -1,0 +1,45 @@
+name: Bootloader ABI compile checks
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "Makefile"
+      - "mk/**"
+      - "src/**"
+      - ".github/workflows/bootloader-abi-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    name: Rust formatting
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install pinned Rust components
+        run: rustup component add rustfmt
+      - name: Check formatting
+        run: cargo fmt -- --check
+
+  uefi:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-uefi
+          - aarch64-unknown-uefi
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install Rust source
+        run: rustup component add rust-src
+      - name: Build the bootloader
+        run: make TARGET=${{ matrix.target }} all
