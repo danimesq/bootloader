@@ -96,6 +96,10 @@ impl<'a> Write for SliceWriter<'a> {
     }
 }
 
+/// Cross-architecture hand-off data passed to the kernel entry point.
+///
+/// All address/size pairs describe physical memory regions. The hardware
+/// description is an ACPI RSDP on x86 and a device tree blob on ARM.
 #[allow(dead_code)]
 #[derive(Debug)]
 #[repr(C, packed(8))]
@@ -106,22 +110,33 @@ pub struct KernelArgs {
     stack_size: u64,
     env_base: u64,
     env_size: u64,
-
-    /// The base pointer to the saved RSDP.
-    ///
-    /// This field can be NULL, and if so, the system has not booted with UEFI or in some other way
-    /// retrieved the RSDPs. The kernel or a userspace driver will thus try searching the BIOS
-    /// memory instead. On UEFI systems, searching is not guaranteed to actually work though.
-    acpi_rsdp_base: u64,
-    /// The size of the RSDP region.
-    acpi_rsdp_size: u64,
-
+    hwdesc_base: u64,
+    hwdesc_size: u64,
     areas_base: u64,
     areas_size: u64,
-
     bootstrap_base: u64,
     bootstrap_size: u64,
 }
+
+// Keep in sync with startup::KernelArgs in redox-os/kernel. ARMv7 consumes
+// this exact 96-byte layout with the hardware-description pair pointing to
+// its FDT rather than an ACPI RSDP.
+const _: () = {
+    assert!(core::mem::size_of::<KernelArgs>() == 96);
+    assert!(core::mem::align_of::<KernelArgs>() == 8);
+    assert!(core::mem::offset_of!(KernelArgs, kernel_base) == 0);
+    assert!(core::mem::offset_of!(KernelArgs, kernel_size) == 8);
+    assert!(core::mem::offset_of!(KernelArgs, stack_base) == 16);
+    assert!(core::mem::offset_of!(KernelArgs, stack_size) == 24);
+    assert!(core::mem::offset_of!(KernelArgs, env_base) == 32);
+    assert!(core::mem::offset_of!(KernelArgs, env_size) == 40);
+    assert!(core::mem::offset_of!(KernelArgs, hwdesc_base) == 48);
+    assert!(core::mem::offset_of!(KernelArgs, hwdesc_size) == 56);
+    assert!(core::mem::offset_of!(KernelArgs, areas_base) == 64);
+    assert!(core::mem::offset_of!(KernelArgs, areas_size) == 72);
+    assert!(core::mem::offset_of!(KernelArgs, bootstrap_base) == 80);
+    assert!(core::mem::offset_of!(KernelArgs, bootstrap_size) == 88);
+};
 
 fn select_mode(
     os: &impl Os,
@@ -473,7 +488,7 @@ fn main(os: &impl Os) -> (usize, u64, KernelArgs) {
 
     let hwdesc = os.hwdesc();
     println!("Hardware descriptor: {:x?}", hwdesc);
-    let (acpi_rsdp_base, acpi_rsdp_size) = match hwdesc {
+    let (hwdesc_base, hwdesc_size) = match hwdesc {
         OsHwDesc::Acpi(base, size) => (base, size),
         OsHwDesc::DeviceTree(base, size) => (base, size),
         OsHwDesc::NotFound => (0, 0),
@@ -702,8 +717,8 @@ fn main(os: &impl Os) -> (usize, u64, KernelArgs) {
             stack_size: stack_size as u64,
             env_base: env_base as u64,
             env_size: env_size as u64,
-            acpi_rsdp_base,
-            acpi_rsdp_size,
+            hwdesc_base,
+            hwdesc_size,
             areas_base: unsafe { AREAS.as_ptr() as u64 },
             areas_size: unsafe { (AREAS.len() * mem::size_of::<OsMemoryEntry>()) as u64 },
             bootstrap_base,

@@ -74,6 +74,20 @@ pub struct OsMemoryEntry {
     pub kind: OsMemoryKind,
 }
 
+// Keep this ABI stable: redox-os/kernel reads the memory-area array directly.
+const _: () = {
+    assert!(core::mem::size_of::<OsMemoryKind>() == 8);
+    assert!(core::mem::size_of::<OsMemoryEntry>() == 24);
+    assert!(core::mem::align_of::<OsMemoryEntry>() == 8);
+    assert!(core::mem::offset_of!(OsMemoryEntry, base) == 0);
+    assert!(core::mem::offset_of!(OsMemoryEntry, size) == 8);
+    assert!(core::mem::offset_of!(OsMemoryEntry, kind) == 16);
+    assert!(OsMemoryKind::Null as u64 == 0);
+    assert!(OsMemoryKind::Free as u64 == 1);
+    assert!(OsMemoryKind::Reclaim as u64 == 2);
+    assert!(OsMemoryKind::Reserved as u64 == 3);
+};
+
 #[derive(Clone, Copy, Debug)]
 pub struct OsVideoMode {
     pub id: u32,
