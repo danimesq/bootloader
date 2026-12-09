@@ -1,6 +1,8 @@
 name: Bootloader ABI compile checks
 
 on:
+  push:
+    branches: [armv7-kernel-handoff-abi]
   pull_request:
     branches: [master]
     paths:
