@@ -20,13 +20,21 @@ Included:
 - Build a dedicated armv7a-none-eabi ELF with its own linker script.
 - Establish a real AArch32 entry symbol, SVC mode, a private stack and early
   PL011 serial output on QEMU Cortex-A7.
-- Keep the entry probe separate from production UEFI dispatch and kernel loading.
+- Discover the QEMU virt test DTB in its reserved first-MiB RAM window.
+- Validate FDT v17+ headers, section bounds/alignment, reservation-map termination
+  and the structure token/property-name boundaries.
+- Copy the complete FDT into page-aligned private storage, rejecting undersized,
+  out-of-range and physically overlapping source/destination ranges.
+- Require serial evidence for both FDT validation and preservation in QEMU.
+- Keep the entry/FDT probe separate from production UEFI dispatch and kernel loading.
 - Preserve the existing x86, AArch64 and RISC-V boot paths.
 
-This is not an AArch32 loader yet. The validator call is gated for
-target_arch = "arm", but this PR does not add the AArch32 target or platform
-backend needed to build that path. Host unit tests exercise the same validator
-without claiming that an ARM image has been built or booted.
+This is still not an AArch32 production loader. The target builds an isolated
+entry/FDT smoke executable; it is not connected to a production ARM Os backend,
+storage path, memory-map producer or kernel loader. The QEMU fixture uses its
+board-specific DTB placement rather than claiming a universal firmware register
+ABI. Host unit tests exercise the validator and FDT parser without claiming a
+complete ARM boot.
 
 ## 🌈 Proposed follow-up pull requests
 
@@ -41,18 +49,23 @@ marker.
 The existing asm/arm/start.s remains untouched because it is a kernel startup
 path that calls kstart, not a proven bootloader/firmware entry.
 
-### 🌈 Next PR: FDT discovery and validation
+### 🌈 FDT discovery, validation and preservation (current PR)
 
-Implement the hardware-description input path independently of memory allocation.
+See [FDT discovery, validation and preservation](ARMV7-FDT-DISCOVERY.md) for
+the input contract, supported header version, bounds checks, retained copy and
+QEMU/host-side acceptance criteria.
 
-- Receive the FDT address from the selected boot protocol.
-- Validate the FDT magic, total size, version fields, bounds and required alignment.
-- Preserve or copy the complete blob into memory whose lifetime extends past handoff.
-- Reject truncated, overlapping or out-of-range blobs.
-- Add host-side tests with valid and malformed FDT fixtures.
+For the current Generic Loader test, the QEMU virt board places its generated
+DTB in the first MiB of RAM beginning at physical address 0x4000_0000. The
+isolated shim validates that board-provided blob and copies exactly totalsize
+bytes into page-aligned private storage. This is deliberately not a generic
+firmware ABI: a production backend must obtain its FDT address and accessible
+bounds from its selected boot protocol.
 
-Acceptance: the loader can safely identify and retain the incoming FDT and
-report its physical range.
+Acceptance for this stage: CI proves that the QEMU-generated FDT is validated,
+copied without source/destination overlap and reported with its source and
+retained physical ranges. The parser does not yet turn RAM or reserved-memory
+nodes into OsMemoryEntry records.
 
 ### 🌈 Physical memory map and reservations
 
@@ -147,9 +160,8 @@ marker. A standalone binary printing to serial is not sufficient evidence.
 
 The intended dependency chain is:
 
-1. Shared ABI, preflight validation and isolated AArch32 entry-shim smoke (current PR).
-2. FDT discovery and validation.
-3. Physical memory map and reservations.
+1. Shared ABI, preflight validation, isolated AArch32 entry shim and QEMU FDT validation/preservation (current PR).
+2. Physical memory map and reservations.
 4. Storage and RedoxFS access.
 5. ELF32 kernel and initfs loading.
 6. ARMv7 LPAE page tables.
