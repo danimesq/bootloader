@@ -8,6 +8,11 @@ edition = "2024"
 name = "bootloader"
 path = "src/main.rs"
 
+# Standalone AArch32 entry probe; intentionally separate from the real loader.
+[[bin]]
+name = "armv7-entry-shim"
+path = "src/bin/armv7-entry-shim.rs"
+
 # BIOS uses lib target
 [lib]
 name = "bootloader"
@@ -49,4 +54,3 @@ fdt = { git = "https://github.com/repnop/fdt.git", rev = "2fb1409edd1877c714a0aa
 default = []
 live = []
 serial_debug = []
-

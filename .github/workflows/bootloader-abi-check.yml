@@ -1,4 +1,4 @@
-name: Bootloader ABI and ARMv7 preflight checks
+name: Bootloader ABI, ARMv7 preflight and AArch32 entry checks
 
 on:
   push:
@@ -10,6 +10,7 @@ on:
       - "Cargo.lock"
       - "Makefile"
       - "mk/**"
+      - "linker/**"
       - "src/**"
       - "asm/**"
       - "targets/**"
@@ -57,3 +58,27 @@ jobs:
         uses: actions/checkout@v4
       - name: Run host-side handoff tests
         run: cargo test --locked --lib
+
+  armv7-entry-shim:
+    name: AArch32 entry shim on QEMU Cortex-A7
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install pinned Rust components
+        run: rustup component add rust-src
+      - name: Install QEMU ARM system emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes qemu-system-arm
+      - name: Build the standalone AArch32 ELF
+        run: make TARGET=armv7a-none-eabi all
+      - name: Execute the entry shim and require its serial marker
+        run: make TARGET=armv7a-none-eabi qemu-smoke
+      - name: Preserve the QEMU serial log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: armv7-entry-shim-serial
+          path: build/armv7-entry-shim.log
+          if-no-files-found: ignore

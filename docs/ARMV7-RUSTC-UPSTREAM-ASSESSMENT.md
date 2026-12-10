@@ -31,15 +31,19 @@ The current repository already has the two build ingredients needed for a `no_st
 
 That configuration matches the target's `core` + `alloc` support. It avoids depending on a hosted standard library and allows the project to build those libraries from the pinned compiler sources.
 
-**Not yet proven by this assessment:** the actual `armv7a-none-eabi` build has not yet been run in this repository with the pinned nightly. The entry-shim stage must add a real compile check using that exact toolchain. A successful cross-build is only the compile gate, not the runtime acceptance gate.
+The repository now includes a dedicated `armv7-entry-shim` binary, linker script and QEMU smoke target. A separate GitHub Actions job builds it with the pinned nightly and requires its serial entry marker on a Cortex-A7 QEMU machine. The workflow result is the evidence for whether these checks passed. Even a passing result validates only this isolated shim, not the production loader or kernel handoff.
 
-## 🌈 Required project work before claiming AArch32 support
+## 🌈 What the entry-shim check covers
 
-1. Add `armv7a-none-eabi` as the initial target candidate and verify it with the pinned nightly, including `cargo -Z build-std=core,alloc`.
-2. Add a dedicated linker script for the QEMU `virt` machine and place the test image in valid guest RAM.
-3. Add a minimal AArch32 entry shim with a documented incoming CPU state, stack setup and UART output. Keep this separate from the existing `asm/arm/start.s`, which currently branches to `kstart` and is not a proven loader entry.
-4. Run the ELF through QEMU's Generic Loader on a Cortex-A7 machine and capture the serial marker from the shim. This validates execution of the shim only; it does not validate the RedoxFS backend, FDT/memory-map producer, kernel ELF loading, LPAE setup or the real kernel handoff.
-5. Add the same build and QEMU runtime checks to CI, with distinct names and acceptance criteria.
+The isolated entry probe now has a built-in `armv7a-none-eabi` target selection,
+a dedicated QEMU `virt` linker script, an AArch32 assembly entry, a private
+stack, and PL011 serial output. The CI job builds the ELF with the pinned
+nightly and requires the exact serial marker from QEMU's Generic Loader path.
+
+A passing job proves that the standalone shim executes through its assembly
+entry and reaches Rust code. It does not validate the production RedoxFS
+backend, FDT/memory-map producer, kernel ELF loading, LPAE setup or real kernel
+handoff. Those remain separate roadmap stages.
 
 ## 🌈 When an upstream Rust PR might become justified
 

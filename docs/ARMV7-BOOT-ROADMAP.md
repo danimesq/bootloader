@@ -6,8 +6,8 @@ new capability without pretending that a compile-only check is a successful boot
 
 ## 🌈 Scope of the current PR
 
-The current PR establishes the shared boot ABI and adds a producer-side
-preflight validator for the ranges that the ARMv7 handoff will expose.
+The current PR establishes the shared boot ABI, adds a producer-side
+preflight validator and includes an isolated AArch32 entry-shim smoke executable.
 
 Included:
 
@@ -17,6 +17,10 @@ Included:
   in the 40-bit LPAE physical-address envelope.
 - Validate that the memory-map byte length contains whole OsMemoryEntry records.
 - Unit-test valid and malformed handoff examples.
+- Build a dedicated armv7a-none-eabi ELF with its own linker script.
+- Establish a real AArch32 entry symbol, SVC mode, a private stack and early
+  PL011 serial output on QEMU Cortex-A7.
+- Keep the entry probe separate from production UEFI dispatch and kernel loading.
 - Preserve the existing x86, AArch64 and RISC-V boot paths.
 
 This is not an AArch32 loader yet. The validator call is gated for
@@ -28,35 +32,16 @@ without claiming that an ARM image has been built or booted.
 
 The PR numbers below are sequencing labels, not GitHub issue or PR numbers.
 
-### 🌈 Next PR: AArch32 target and entry contract
+## 🌈 Current entry-shim implementation
 
-Define and implement the actual AArch32 boot entry before adding a full loader.
+See [AArch32 entry-shim smoke test](ARMV7-AARCH32-ENTRY-SHIM.md) for the exact
+entry-state contract, memory layout, QEMU invocation and serial acceptance
+marker.
 
-- Use QEMU's Cortex-A7 model as the first reference platform.
-- Select and document the firmware/boot protocol supported by that platform.
-- Verify which launch and firmware combinations are available in the pinned
-  QEMU environment before choosing the first supported path.
-- Decide whether the first path is a standalone bare-metal image, a
-  firmware-loaded image, or a defined chainload protocol.
-- Prefer the existing rustc target `armv7a-none-eabi` for the first bare-metal
-  AArch32 shim, subject to a successful build with the repository's pinned
-  nightly toolchain. It is a built-in Armv7-A/AArch32 target with `core` and
-  `alloc` support; see [the Rust compiler upstream assessment](ARMV7-RUSTC-UPSTREAM-ASSESSMENT.md).
-- Do not plan a rust-lang/rust PR merely to add a generic bare-metal ARMv7
-  target: the existing target already covers that use case. Revisit upstream
-  work only if the pinned compiler has a reproducible target/codegen defect,
-  or if a separate first-class Redox OS target is later required.
-- Add the correct Rust target, linker configuration and build target.
-- Establish a minimal ARMv7 startup path, stack, exception mode and serial output.
-- Document incoming register state, FDT location, addressability and CPU state.
-- Do not assume the existing asm/arm/start.s is a bootloader entry; it currently
-  branches to kstart and needs a separate review.
+The existing asm/arm/start.s remains untouched because it is a kernel startup
+path that calls kstart, not a proven bootloader/firmware entry.
 
-Acceptance: the AArch32 image links for the selected target and reaches its
-own early-entry marker in the intended emulator/firmware setup. This does not
-yet claim that Redox's kernel was loaded.
-
-### 🌈 FDT discovery and validation
+### 🌈 Next PR: FDT discovery and validation
 
 Implement the hardware-description input path independently of memory allocation.
 
@@ -162,15 +147,14 @@ marker. A standalone binary printing to serial is not sufficient evidence.
 
 The intended dependency chain is:
 
-1. Shared ABI and preflight validation (this PR).
-2. AArch32 target, firmware decision and early entry.
-3. FDT discovery and validation.
-4. Physical memory map and reservations.
-5. Storage and RedoxFS access.
-6. ELF32 kernel and initfs loading.
-7. ARMv7 LPAE page tables.
-8. CPU state and final kernel handoff.
-9. End-to-end QEMU boot and CI acceptance.
+1. Shared ABI, preflight validation and isolated AArch32 entry-shim smoke (current PR).
+2. FDT discovery and validation.
+3. Physical memory map and reservations.
+4. Storage and RedoxFS access.
+5. ELF32 kernel and initfs loading.
+6. ARMv7 LPAE page tables.
+7. CPU state and final kernel handoff.
+8. End-to-end QEMU boot and CI acceptance.
 
 Some implementation details may be developed in parallel after their interfaces
 are agreed, but the integration PR must consume the real outputs of every stage.
