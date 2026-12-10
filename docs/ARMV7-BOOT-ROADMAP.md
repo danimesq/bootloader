@@ -19,9 +19,10 @@ Included:
 - Unit-test valid and malformed handoff examples.
 - Preserve the existing x86, AArch64 and RISC-V boot paths.
 
-This is not an AArch32 loader yet. The validator is called from the common
-producer only when compiling for target_arch = "arm". Host unit tests exercise
-the same validator without needing an ARM execution environment.
+This is not an AArch32 loader yet. The validator call is gated for
+target_arch = "arm", but this PR does not add the AArch32 target or platform
+backend needed to build that path. Host unit tests exercise the same validator
+without claiming that an ARM image has been built or booted.
 
 ## 🌈 Proposed follow-up pull requests
 
@@ -31,9 +32,12 @@ The PR numbers below are sequencing labels, not GitHub issue or PR numbers.
 
 Define and implement the actual AArch32 boot entry before adding a full loader.
 
-- Select and document the firmware/boot protocol supported by the target board.
-- Decide whether the first supported path is a standalone bare-metal image,
-  a firmware-loaded image, or a defined chainload protocol.
+- Use QEMU's Cortex-A7 model as the first reference platform.
+- Select and document the firmware/boot protocol supported by that platform.
+- Verify which launch and firmware combinations are available in the pinned
+  QEMU environment before choosing the first supported path.
+- Decide whether the first path is a standalone bare-metal image, a
+  firmware-loaded image, or a defined chainload protocol.
 - Add the correct Rust target, linker configuration and build target.
 - Establish a minimal ARMv7 startup path, stack, exception mode and serial output.
 - Document incoming register state, FDT location, addressability and CPU state.
