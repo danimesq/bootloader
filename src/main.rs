@@ -3,6 +3,11 @@
 
 extern crate alloc;
 
+// The no_std crate uses the standard test harness only for host-side tests.
+#[cfg(test)]
+#[macro_use]
+extern crate std;
+
 #[cfg(any(target_arch = "riscv64", target_os = "uefi"))]
 #[macro_use]
 extern crate uefi_std as std;
