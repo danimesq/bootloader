@@ -30,6 +30,14 @@ fields:
 On AArch32, `hwdesc_base`/`hwdesc_size` identify the FDT. The field names
 are architecture-neutral; they must not imply that ARM supplies an ACPI RSDP.
 
+The address supplied to the kernel must refer to a retained copy whose
+lifetime extends through the kernel's use of the hardware description. The
+current QEMU entry-shim test validates the platform DTB and copies its complete
+blob into page-aligned private storage. The later memory-map/loader integration
+must reserve that retained region and place its destination address and exact
+byte size in `hwdesc_base`/`hwdesc_size`. The test copy is not yet wired into
+the production `KernelArgs` producer.
+
 The bootloader passes a pointer to this structure in `r0` when entering the
 AArch32 kernel's `kstart` symbol. The pointer itself must be valid under the
 initial translation tables.
