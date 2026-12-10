@@ -525,7 +525,7 @@ mod tests {
     #[test]
     fn rejects_unsupported_or_incompatible_versions() {
         let mut old = minimal_fdt();
-        old[20..24].copy_from_slice(&15u32.to_be_bytes());
+        old[20..24].copy_from_slice(&16u32.to_be_bytes());
         assert_eq!(
             ValidatedFdt::new(&old, TEST_SOURCE).err(),
             Some(FdtError::UnsupportedVersion)
