@@ -132,12 +132,10 @@ impl<'a> ValidatedFdt<'a> {
         if total_size > bytes.len() {
             return Err(FdtError::TruncatedBlob);
         }
-        if version < 16 {
+        if version < 17 {
             return Err(FdtError::UnsupportedVersion);
         }
-        if last_compatible_version > version
-            || last_compatible_version > MAX_COMPATIBLE_VERSION
-        {
+        if last_compatible_version > version || last_compatible_version > MAX_COMPATIBLE_VERSION {
             return Err(FdtError::InvalidCompatibleVersion);
         }
 
@@ -147,8 +145,7 @@ impl<'a> ValidatedFdt<'a> {
 
         let struct_range = checked_range(off_struct, size_struct, total_size)?;
         let strings_range = checked_range(off_strings, size_strings, total_size)?;
-        let reservations_range =
-            reservation_map_range(bytes, off_reservations, total_size)?;
+        let reservations_range = reservation_map_range(bytes, off_reservations, total_size)?;
 
         if struct_range.len() < 4 {
             return Err(FdtError::MalformedStructure);
@@ -277,9 +274,7 @@ fn reservation_map_range(
     let mut cursor = offset;
 
     loop {
-        let next = cursor
-            .checked_add(16)
-            .ok_or(FdtError::SectionOutOfBounds)?;
+        let next = cursor.checked_add(16).ok_or(FdtError::SectionOutOfBounds)?;
         if next > total_size {
             return Err(FdtError::MissingReservationTerminator);
         }
@@ -340,9 +335,7 @@ fn validate_structure(structure: &[u8], strings: &[u8]) -> Result<(), FdtError> 
                 }
 
                 cursor = aligned;
-                depth = depth
-                    .checked_add(1)
-                    .ok_or(FdtError::MalformedStructure)?;
+                depth = depth.checked_add(1).ok_or(FdtError::MalformedStructure)?;
             }
             FDT_END_NODE => {
                 if depth == 0 {
@@ -356,14 +349,11 @@ fn validate_structure(structure: &[u8], strings: &[u8]) -> Result<(), FdtError> 
                 }
 
                 let property_size =
-                    read_u32(structure, cursor).map_err(|_| FdtError::MalformedStructure)?
-                        as usize;
+                    read_u32(structure, cursor).map_err(|_| FdtError::MalformedStructure)? as usize;
                 let name_offset = read_u32(structure, cursor + 4)
                     .map_err(|_| FdtError::MalformedStructure)?
                     as usize;
-                cursor = cursor
-                    .checked_add(8)
-                    .ok_or(FdtError::MalformedStructure)?;
+                cursor = cursor.checked_add(8).ok_or(FdtError::MalformedStructure)?;
 
                 let name = strings
                     .get(name_offset..)
@@ -412,10 +402,22 @@ mod tests {
 
     fn minimal_fdt() -> Vec<u8> {
         let structure = [
-            0, 0, 0, FDT_BEGIN_NODE as u8, // FDT_BEGIN_NODE
-            0, 0, 0, 0, // Empty root name and alignment padding
-            0, 0, 0, FDT_END_NODE as u8, // FDT_END_NODE
-            0, 0, 0, FDT_END as u8, // FDT_END
+            0,
+            0,
+            0,
+            FDT_BEGIN_NODE as u8, // FDT_BEGIN_NODE
+            0,
+            0,
+            0,
+            0, // Empty root name and alignment padding
+            0,
+            0,
+            0,
+            FDT_END_NODE as u8, // FDT_END_NODE
+            0,
+            0,
+            0,
+            FDT_END as u8, // FDT_END
         ];
 
         let total_size = HEADER_SIZE + 16 + structure.len();
