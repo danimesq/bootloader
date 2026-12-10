@@ -9,7 +9,23 @@ use core::{
     ptr,
 };
 
+#[path = "../fdt.rs"]
+mod fdt;
+
+use fdt::{FdtError, ValidatedFdt};
+
 global_asm!(include_str!("../../asm/armv7/entry.S"));
+
+// These constants describe only the QEMU virt Generic Loader smoke fixture.
+// QEMU reserves the first MiB of RAM for its generated DTB and boot data.
+const QEMU_VIRT_DTB_BASE: usize = 0x4000_0000;
+const QEMU_VIRT_DTB_WINDOW_SIZE: usize = 0x0010_0000;
+
+#[repr(align(8))]
+struct DtbStorage([u8; QEMU_VIRT_DTB_WINDOW_SIZE]);
+
+// Keep an independent copy after the source region reserved by QEMU.
+static mut QEMU_DTB_COPY: DtbStorage = DtbStorage([0; QEMU_VIRT_DTB_WINDOW_SIZE]);
 
 const PL011_BASE: usize = 0x0900_0000;
 const UART_DR: usize = 0x00;
@@ -60,6 +76,19 @@ fn serial_write(bytes: &[u8]) {
     }
 }
 
+fn serial_write_hex_u64(mut value: u64) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut digits = [b'0'; 16];
+
+    for index in (0..digits.len()).rev() {
+        digits[index] = HEX[(value & 0x0F) as usize];
+        value >>= 4;
+    }
+
+    serial_write(b"0x");
+    serial_write(&digits);
+}
+
 fn halt() -> ! {
     loop {
         unsafe {
@@ -68,11 +97,61 @@ fn halt() -> ! {
     }
 }
 
+fn preserve_qemu_device_tree() -> Result<fdt::PreservedFdt, FdtError> {
+    // QEMU virt creates its DTB in RAM at this fixture-specific address.
+    // The CPU reset entry does not pass an incoming firmware register ABI.
+    let source = unsafe {
+        core::slice::from_raw_parts(
+            QEMU_VIRT_DTB_BASE as *const u8,
+            QEMU_VIRT_DTB_WINDOW_SIZE,
+        )
+    };
+
+    let validated = ValidatedFdt::new(source, QEMU_VIRT_DTB_BASE as u64)?;
+
+    // Use a raw address to avoid forming a mutable reference to static mut.
+    let destination_ptr =
+        unsafe { ptr::addr_of_mut!(QEMU_DTB_COPY.0).cast::<u8>() };
+    let destination = unsafe {
+        core::slice::from_raw_parts_mut(destination_ptr, QEMU_VIRT_DTB_WINDOW_SIZE)
+    };
+    let destination_base = destination.as_mut_ptr() as u64;
+
+    validated.preserve_into(destination_base, destination)
+}
+
+fn report_preserved_fdt(copy: fdt::PreservedFdt) {
+    serial_write(b"ARMV7: FDT SOURCE=");
+    serial_write_hex_u64(copy.source_base);
+    serial_write(b" SIZE=");
+    serial_write_hex_u64(copy.size as u64);
+    serial_write(b" COPY=");
+    serial_write_hex_u64(copy.destination_base);
+    serial_write(b" VERSION=");
+    serial_write_hex_u64(copy.version as u64);
+    serial_write(b"\r\n");
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn armv7_entry_rust() -> ! {
     serial_init();
     serial_write(b"ARMV7: ENTRY SHIM ENTERED\r\n");
     serial_write(b"ARMV7: SVC STACK READY\r\n");
+
+    match preserve_qemu_device_tree() {
+        Ok(copy) => {
+            serial_write(b"ARMV7: FDT VALIDATED\r\n");
+            serial_write(b"ARMV7: FDT PRESERVED\r\n");
+            report_preserved_fdt(copy);
+        }
+        Err(error) => {
+            serial_write(b"ARMV7: FDT ERROR ");
+            serial_write(error.as_str().as_bytes());
+            serial_write(b"\r\n");
+            halt();
+        }
+    }
+
     halt()
 }
 
