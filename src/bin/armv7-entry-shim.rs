@@ -21,7 +21,7 @@ global_asm!(include_str!("../../asm/armv7/entry.S"));
 const QEMU_VIRT_DTB_BASE: usize = 0x4000_0000;
 const QEMU_VIRT_DTB_WINDOW_SIZE: usize = 0x0010_0000;
 
-#[repr(align(8))]
+#[repr(align(4096))]
 struct DtbStorage([u8; QEMU_VIRT_DTB_WINDOW_SIZE]);
 
 // Keep an independent copy after the source region reserved by QEMU.
