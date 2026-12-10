@@ -707,22 +707,25 @@ fn main(os: &impl Os) -> (usize, u64, KernelArgs) {
     }
 
     #[allow(static_mut_refs)]
-    (
-        page_phys,
-        kernel_entry,
-        KernelArgs {
-            kernel_base: kernel.as_ptr() as u64,
-            kernel_size: kernel.len() as u64,
-            stack_base: stack_base as u64,
-            stack_size: stack_size as u64,
-            env_base: env_base as u64,
-            env_size: env_size as u64,
-            hwdesc_base,
-            hwdesc_size,
-            areas_base: unsafe { AREAS.as_ptr() as u64 },
-            areas_size: unsafe { (AREAS.len() * mem::size_of::<OsMemoryEntry>()) as u64 },
-            bootstrap_base,
-            bootstrap_size,
-        },
-    )
+    let args = KernelArgs {
+        kernel_base: kernel.as_ptr() as u64,
+        kernel_size: kernel.len() as u64,
+        stack_base: stack_base as u64,
+        stack_size: stack_size as u64,
+        env_base: env_base as u64,
+        env_size: env_size as u64,
+        hwdesc_base,
+        hwdesc_size,
+        areas_base: unsafe { AREAS.as_ptr() as u64 },
+        areas_size: unsafe { (AREAS.len() * mem::size_of::<OsMemoryEntry>()) as u64 },
+        bootstrap_base,
+        bootstrap_size,
+    };
+
+    // Keep the ARMv7 preflight adjacent to the final producer of KernelArgs.
+    // This validates the physical handoff ranges; it does not configure LPAE.
+    #[cfg(target_arch = "arm")]
+    arch::armv7::validate_kernel_args(&args).expect("Invalid ARMv7 kernel handoff");
+
+    (page_phys, kernel_entry, args)
 }
