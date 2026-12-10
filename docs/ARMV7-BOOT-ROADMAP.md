@@ -162,11 +162,11 @@ The intended dependency chain is:
 
 1. Shared ABI, preflight validation, isolated AArch32 entry shim and QEMU FDT validation/preservation (current PR).
 2. Physical memory map and reservations.
-4. Storage and RedoxFS access.
-5. ELF32 kernel and initfs loading.
-6. ARMv7 LPAE page tables.
-7. CPU state and final kernel handoff.
-8. End-to-end QEMU boot and CI acceptance.
+3. Storage and RedoxFS access.
+4. ELF32 kernel and initfs loading.
+5. ARMv7 LPAE page tables.
+6. CPU state and final kernel handoff.
+7. End-to-end QEMU boot and CI acceptance.
 
 Some implementation details may be developed in parallel after their interfaces
 are agreed, but the integration PR must consume the real outputs of every stage.
