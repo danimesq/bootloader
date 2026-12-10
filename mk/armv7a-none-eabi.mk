@@ -12,6 +12,7 @@ $(ENTRY_SHIM): $(SOURCE)/Cargo.toml $(SOURCE)/Cargo.lock $(SOURCE)/rust-toolchai
 	cargo rustc \
 		--manifest-path="$(SOURCE)/Cargo.toml" \
 		$(CARGO_ARGS) \
+		--no-default-features \
 		--bin armv7-entry-shim \
 		-- \
 		-C link-arg=--gc-sections \
