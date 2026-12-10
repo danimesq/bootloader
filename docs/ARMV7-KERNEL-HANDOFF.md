@@ -64,13 +64,33 @@ alignment, every `KernelArgs` field offset, every memory-entry field offset,
 and the shared enum values. The kernel has matching assertions in its M3
 workstream.
 
-These checks prevent silent ABI drift. They do not yet prove that a boot
+These checks prevent silent ABI drift. They do not prove that the boot
 producer has populated every range correctly or that the required LPAE tables,
-TTBR state, cache state, SVC mode and MMIO mappings are valid.
+translation-register state, cache state, SVC mode and MMIO mappings are valid.
+
+## 🌈 Producer-side preflight validation
+
+The ARMv7 preflight validator in `src/arch/armv7.rs` checks the six physical
+address/size pairs before the common producer returns its final `KernelArgs`
+when compiled for AArch32. It rejects missing ranges, misaligned bases,
+arithmetic overflow or ranges extending beyond the 40-bit LPAE address
+envelope. It also requires the memory-map byte length to contain whole
+`OsMemoryEntry` records.
+
+Host-side unit tests exercise valid and malformed examples without requiring
+an ARM emulator. The 40-bit limit is the architectural LPAE ceiling, not a
+claim that every ARMv7 CPU implements the full range. The future LPAE PR must
+check the actual CPU-supported physical-address width and may enforce a
+stricter limit.
+
+This preflight does not validate overlap between independent ranges, inspect
+individual memory-map entries, build translation tables, or prove that the
+ranges remain mapped during the final transition. Those responsibilities are
+intentionally left to the later memory-map, LPAE and handoff changes.
 
 ## 🌈 Current implementation boundary
 
 The generic bootloader already loads the kernel/initfs and constructs
 `KernelArgs`, but its current architecture dispatch has no AArch32 backend.
-This change establishes the exact ABI that the upcoming ARMv7 path must use;
-it does not claim a working AArch32 boot.
+This PR establishes the exact ABI, a testable producer-side preflight and the
+staged implementation roadmap; it does not claim a working AArch32 boot.
