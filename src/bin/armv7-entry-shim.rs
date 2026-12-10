@@ -101,20 +101,15 @@ fn preserve_qemu_device_tree() -> Result<fdt::PreservedFdt, FdtError> {
     // QEMU virt creates its DTB in RAM at this fixture-specific address.
     // The CPU reset entry does not pass an incoming firmware register ABI.
     let source = unsafe {
-        core::slice::from_raw_parts(
-            QEMU_VIRT_DTB_BASE as *const u8,
-            QEMU_VIRT_DTB_WINDOW_SIZE,
-        )
+        core::slice::from_raw_parts(QEMU_VIRT_DTB_BASE as *const u8, QEMU_VIRT_DTB_WINDOW_SIZE)
     };
 
     let validated = ValidatedFdt::new(source, QEMU_VIRT_DTB_BASE as u64)?;
 
     // Use a raw address to avoid forming a mutable reference to static mut.
-    let destination_ptr =
-        unsafe { ptr::addr_of_mut!(QEMU_DTB_COPY.0).cast::<u8>() };
-    let destination = unsafe {
-        core::slice::from_raw_parts_mut(destination_ptr, QEMU_VIRT_DTB_WINDOW_SIZE)
-    };
+    let destination_ptr = unsafe { ptr::addr_of_mut!(QEMU_DTB_COPY.0).cast::<u8>() };
+    let destination =
+        unsafe { core::slice::from_raw_parts_mut(destination_ptr, QEMU_VIRT_DTB_WINDOW_SIZE) };
     let destination_base = destination.as_mut_ptr() as u64;
 
     validated.preserve_into(destination_base, destination)
