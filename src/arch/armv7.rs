@@ -5,7 +5,7 @@
 
 use core::mem::{align_of, size_of};
 
-use crate::{os::OsMemoryEntry, KernelArgs};
+use crate::{KernelArgs, os::OsMemoryEntry};
 
 /// ARMv7 LPAE output addresses are limited to a 40-bit physical address space.
 pub const PHYSICAL_ADDRESS_BITS: u32 = 40;
@@ -46,7 +46,12 @@ fn validate_region(
 /// The FDT is mandatory on this path. The memory map is an array of
 /// OsMemoryEntry records and therefore must have a whole-record byte length.
 pub(crate) fn validate_kernel_args(args: &KernelArgs) -> Result<(), HandoffValidationError> {
-    validate_region("kernel image", args.kernel_base, args.kernel_size, PAGE_SIZE)?;
+    validate_region(
+        "kernel image",
+        args.kernel_base,
+        args.kernel_size,
+        PAGE_SIZE,
+    )?;
     validate_region("boot stack", args.stack_base, args.stack_size, PAGE_SIZE)?;
     validate_region("environment", args.env_base, args.env_size, PAGE_SIZE)?;
     validate_region("device tree", args.hwdesc_base, args.hwdesc_size, PAGE_SIZE)?;
