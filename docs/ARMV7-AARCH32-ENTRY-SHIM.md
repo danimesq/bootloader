@@ -27,9 +27,9 @@ startup path and calls **kstart**; it is not reused as a bootloader entry shim.
 - Machine: QEMU **virt**, with Secure and Virtualization extensions disabled.
 - Loader: QEMU Generic Loader, loading the ELF program segments and setting
   CPU 0's PC to the ELF entry point.
-- RAM: 128 MiB. QEMU **virt** RAM starts at **0x4000_0000**; the image is linked
-  at **0x4008_0000**, leaving the first 512 KiB untouched for the bare-metal
-  DTB and other board boot data.
+- RAM: 128 MiB. QEMU **virt** RAM starts at **0x4000_0000**. QEMU reserves
+  **0x4000_0000–0x4010_0000** (the first 1 MiB) for its DTB/boot-data region;
+  the smoke ELF is linked at **0x4010_0000**, immediately after that reservation.
 - Serial: the QEMU **virt** board's PL011 UART0 at **0x0900_0000**, connected to
   the host through QEMU's first serial backend.
 
@@ -38,9 +38,22 @@ Linux boot-protocol launch. In this QEMU mode the board places its DTB at the
 start of RAM. This shim intentionally does not parse or consume it; FDT
 discovery and validation remain a separate stage.
 
-The UART address and baud configuration are test-fixture details for this
-specific QEMU board. Production device discovery must consume the FDT rather
-than treating this constant as a portable ARM address.
+The linker intentionally leaves the first 1 MiB untouched. The UART address
+and baud configuration are test-fixture details for this specific QEMU board.
+Production device discovery must consume the FDT rather than treating this
+constant as a portable ARM address.
+
+## 🌈 Build isolation
+
+The normal loader continues to enable the **bootloader** Cargo feature by
+default. Its runtime dependencies, including RedoxFS and the Redox syscall
+interface, are grouped under that feature.
+
+The standalone shim is built with **--no-default-features**. It therefore does
+not compile or link the production loader's runtime dependencies merely to
+exercise its assembly entry and PL011 output. This is a dependency boundary,
+not a workaround in the Rust compiler or a claim that the full loader already
+supports AArch32.
 
 ## 🌈 Entry-state contract
 
@@ -66,16 +79,16 @@ incoming CPU mode, MMU/cache state, exception masks and register contract.
 
 ## 🌈 Serial evidence and acceptance
 
-The Rust side initializes PL011 UART0 and must emit this exact marker:
+The Rust side initializes PL011 UART0 and must emit both exact markers:
 
 ~~~text
 ARMV7: ENTRY SHIM ENTERED
+ARMV7: SVC STACK READY
 ~~~
 
-It then emits **ARMV7: SVC STACK READY** and waits forever. The Make target
-**qemu-smoke** runs QEMU under a timeout, captures the serial output in
-**build/armv7-entry-shim.log** and fails unless the exact entry marker is
-present. A timeout after the marker is expected because the smoke image
+The Make target **qemu-smoke** runs QEMU under a timeout, captures the serial
+output in **build/armv7-entry-shim.log** and fails unless both markers are
+present. A timeout after the markers is expected because the smoke image
 intentionally does not return.
 
 Run locally with:
