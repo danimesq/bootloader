@@ -1,4 +1,4 @@
-name: Bootloader ABI compile checks
+name: Bootloader ABI and ARMv7 preflight checks
 
 on:
   push:
@@ -11,6 +11,9 @@ on:
       - "Makefile"
       - "mk/**"
       - "src/**"
+      - "asm/**"
+      - "targets/**"
+      - "docs/**"
       - ".github/workflows/bootloader-abi-check.yml"
   workflow_dispatch:
 
@@ -45,3 +48,12 @@ jobs:
         run: rustup component add rust-src
       - name: Build the bootloader
         run: make TARGET=${{ matrix.target }} all
+
+  armv7-preflight:
+    name: ARMv7 handoff preflight tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Run host-side handoff tests
+        run: cargo test --locked --lib
