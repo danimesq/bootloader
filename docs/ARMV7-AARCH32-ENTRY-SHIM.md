@@ -79,17 +79,27 @@ incoming CPU mode, MMU/cache state, exception masks and register contract.
 
 ## 🌈 Serial evidence and acceptance
 
-The Rust side initializes PL011 UART0 and must emit both exact markers:
+The Rust side initializes PL011 UART0 and must emit all four markers:
 
 ~~~text
 ARMV7: ENTRY SHIM ENTERED
 ARMV7: SVC STACK READY
+ARMV7: FDT VALIDATED
+ARMV7: FDT PRESERVED
 ~~~
 
-The Make target **qemu-smoke** runs QEMU under a timeout, captures the serial
-output in **build/armv7-entry-shim.log** and fails unless both markers are
-present. A timeout after the markers is expected because the smoke image
-intentionally does not return.
+The shim reads the QEMU virt DTB from the board-specific source window at
+**0x4000_0000**, validates the FDT header, block bounds, reservation terminator
+and structure tokens, then copies exactly the declared totalsize into its own
+page-aligned static storage. It reports the source address, retained-copy
+address, byte length and FDT version over serial.
+
+See [FDT discovery, validation and preservation](ARMV7-FDT-DISCOVERY.md) for
+the parser and preservation contract. The Make target **qemu-smoke** runs QEMU
+under a timeout, captures the serial output in
+**build/armv7-entry-shim.log** and fails unless all four markers are present.
+A timeout after the markers is expected because the smoke image intentionally
+does not return.
 
 Run locally with:
 
@@ -103,7 +113,8 @@ distinct from the host-side ABI tests and the x86_64/AArch64 UEFI builds.
 
 ## 🌈 Follow-up work
 
-- Parse and validate the FDT supplied by the selected boot protocol.
+- Replace the QEMU-only DTB source address with the address/bounds supplied by
+  the selected production boot protocol.
 - Discover UART and other device ranges from FDT instead of hard-coding the
   smoke fixture's PL011 address.
 - Define the real platform/firmware entry contract before connecting a
