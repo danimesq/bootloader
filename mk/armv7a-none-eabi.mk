@@ -1,13 +1,13 @@
 export QEMU?=qemu-system-arm
 export QEMU_TIMEOUT?=8s
 
-ENTRY_SHIM:=$(BUILD)/armv7-entry-shim.elf
-ENTRY_SHIM_LOG:=$(BUILD)/armv7-entry-shim.log
+ENTRY_SHIM:=$(BUILD)/build/armv7-entry-shim.elf
+ENTRY_SHIM_LOG:=$(BUILD)/build/armv7-entry-shim.log
 
 all: $(ENTRY_SHIM)
 
 $(ENTRY_SHIM): $(SOURCE)/Cargo.toml $(SOURCE)/Cargo.lock $(SOURCE)/rust-toolchain.toml $(SOURCE)/linker/armv7a-qemu-virt.ld $(SOURCE)/asm/armv7/entry.S $(shell find $(SOURCE)/src -type f)
-	mkdir -p "$(BUILD)"
+	mkdir -p "$(dir $(ENTRY_SHIM))"
 	RUSTFLAGS="-C target-cpu=cortex-a7 -C panic=abort -C link-arg=-T$(SOURCE)/linker/armv7a-qemu-virt.ld" \
 	cargo rustc \
 		--manifest-path="$(SOURCE)/Cargo.toml" \
@@ -33,6 +33,10 @@ qemu-smoke: $(ENTRY_SHIM)
 	cat "$(ENTRY_SHIM_LOG)"; \
 	if ! grep -Fq "ARMV7: ENTRY SHIM ENTERED" "$(ENTRY_SHIM_LOG)"; then \
 		echo "ERROR: AArch32 entry marker was not observed on the QEMU serial port" >&2; \
+		exit 1; \
+	fi; \
+	if ! grep -Fq "ARMV7: SVC STACK READY" "$(ENTRY_SHIM_LOG)"; then \
+		echo "ERROR: SVC stack-ready marker was not observed on the QEMU serial port" >&2; \
 		exit 1; \
 	fi; \
 	if [ "$$status" -ne 0 ] && [ "$$status" -ne 124 ]; then \
