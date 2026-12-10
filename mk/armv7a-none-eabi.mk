@@ -39,6 +39,14 @@ qemu-smoke: $(ENTRY_SHIM)
 		echo "ERROR: SVC stack-ready marker was not observed on the QEMU serial port" >&2; \
 		exit 1; \
 	fi; \
+	if ! grep -Fq "ARMV7: FDT VALIDATED" "$(ENTRY_SHIM_LOG)"; then \
+		echo "ERROR: QEMU FDT validation marker was not observed on the serial port" >&2; \
+		exit 1; \
+	fi; \
+	if ! grep -Fq "ARMV7: FDT PRESERVED" "$(ENTRY_SHIM_LOG)"; then \
+		echo "ERROR: preserved FDT marker was not observed on the serial port" >&2; \
+		exit 1; \
+	fi; \
 	if [ "$$status" -ne 0 ] && [ "$$status" -ne 124 ]; then \
 		echo "ERROR: QEMU exited unexpectedly with status $$status" >&2; \
 		exit "$$status"; \
