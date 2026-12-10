@@ -27,6 +27,8 @@ use self::os::{Os, OsHwDesc, OsKey, OsMemoryEntry, OsMemoryKind, OsVideoMode};
 mod os;
 
 mod arch;
+#[cfg(any(target_arch = "arm", test))]
+mod fdt;
 mod editor;
 mod logger;
 mod serial_16550;
