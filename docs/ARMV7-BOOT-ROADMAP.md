@@ -38,6 +38,14 @@ Define and implement the actual AArch32 boot entry before adding a full loader.
   QEMU environment before choosing the first supported path.
 - Decide whether the first path is a standalone bare-metal image, a
   firmware-loaded image, or a defined chainload protocol.
+- Prefer the existing rustc target `armv7a-none-eabi` for the first bare-metal
+  AArch32 shim, subject to a successful build with the repository's pinned
+  nightly toolchain. It is a built-in Armv7-A/AArch32 target with `core` and
+  `alloc` support; see [the Rust compiler upstream assessment](ARMV7-RUSTC-UPSTREAM-ASSESSMENT.md).
+- Do not plan a rust-lang/rust PR merely to add a generic bare-metal ARMv7
+  target: the existing target already covers that use case. Revisit upstream
+  work only if the pinned compiler has a reproducible target/codegen defect,
+  or if a separate first-class Redox OS target is later required.
 - Add the correct Rust target, linker configuration and build target.
 - Establish a minimal ARMv7 startup path, stack, exception mode and serial output.
 - Document incoming register state, FDT location, addressability and CPU state.
