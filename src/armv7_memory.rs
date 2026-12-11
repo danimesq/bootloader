@@ -376,7 +376,7 @@ mod tests {
         assert_eq!(output[0].size, 0x0010_0000);
         assert_eq!(output[0].kind, MemoryKind::Reserved);
         assert_eq!(output[1].base, 0x4010_0000);
-        assert_eq!(output[1].size, 0x0000_1000);
+        assert_eq!(output[1].size, 0x00F0_1000);
         assert_eq!(output[1].kind, MemoryKind::Free);
         assert_eq!(output[2].base, 0x4100_1000);
         assert_eq!(output[2].size, 0x0000_3000);
