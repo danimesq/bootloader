@@ -309,7 +309,10 @@ impl<'a> ValidatedFdt<'a> {
                 return Ok(());
             }
 
-            description.add_reserved(PhysicalRange {\n                base: address,\n                size,\n            })?;
+            description.add_reserved(PhysicalRange {
+                base: address,
+                size,
+            })?;
         }
 
         Err(FdtError::MissingReservationTerminator)
@@ -865,7 +868,12 @@ mod tests {
         let mut structure = Vec::new();
 
         push_node(&mut structure, b"");
-        push_property(\n            &mut structure,\n            strings,\n            b"#address-cells",\n            &2u32.to_be_bytes(),\n        );
+        push_property(
+            &mut structure,
+            strings,
+            b"#address-cells",
+            &2u32.to_be_bytes(),
+        );
         push_property(&mut structure, strings, b"#size-cells", &2u32.to_be_bytes());
 
         push_node(&mut structure, b"memory@40000000");
@@ -879,7 +887,12 @@ mod tests {
         push_u32(&mut structure, FDT_END_NODE);
 
         push_node(&mut structure, b"reserved-memory");
-        push_property(\n            &mut structure,\n            strings,\n            b"#address-cells",\n            &2u32.to_be_bytes(),\n        );
+        push_property(
+            &mut structure,
+            strings,
+            b"#address-cells",
+            &2u32.to_be_bytes(),
+        );
         push_property(&mut structure, strings, b"#size-cells", &2u32.to_be_bytes());
         push_property(&mut structure, strings, b"ranges", &[]);
         push_node(&mut structure, b"boot-reserved@40001000");
