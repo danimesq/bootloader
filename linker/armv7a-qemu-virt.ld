@@ -19,6 +19,7 @@ PHDRS
 
 SECTIONS
 {
+    __image_start = ORIGIN(RAM);
     . = ORIGIN(RAM);
 
     .text : ALIGN(16)
@@ -59,6 +60,8 @@ SECTIONS
         . = ALIGN(16);
         __bss_end = .;
     } > RAM :data
+
+    __image_end = .;
 
     /DISCARD/ :
     {
