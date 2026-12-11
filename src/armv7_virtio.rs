@@ -144,6 +144,7 @@ pub(crate) enum VirtioError {
     DeviceTimeout,
     DeviceRejectedRequest(u8),
     InvalidUsedDescriptor,
+    InvalidUsedLength,
 }
 
 /// Probe only FDT-declared MMIO ranges; never scan arbitrary physical space.
@@ -322,13 +323,7 @@ impl<'a> VirtioMmioBlock<'a> {
         destination: &mut [u8],
         destination_physical_address: u64,
     ) -> Result<(), VirtioError> {
-        if destination.is_empty()
-            || destination.len() % VIRTIO_BLOCK_SECTOR_SIZE != 0
-            || destination.len() > u32::MAX as usize
-            || destination_physical_address % VIRTIO_BLOCK_SECTOR_SIZE as u64 != 0
-        {
-            return Err(VirtioError::InvalidBuffer);
-        }
+        validate_dma_buffer(destination.len(), destination_physical_address)?;
 
         let sectors = (destination.len() / VIRTIO_BLOCK_SECTOR_SIZE) as u64;
         let last_sector = first_sector
@@ -336,11 +331,6 @@ impl<'a> VirtioMmioBlock<'a> {
             .filter(|end| *end <= self.capacity_sectors)
             .ok_or(VirtioError::SectorOutOfRange)?;
         let _ = last_sector;
-        destination_physical_address
-            .checked_add(destination.len() as u64)
-            .filter(|end| *end <= (1u64 << 40))
-            .ok_or(VirtioError::InvalidBuffer)?;
-
         let current_available_index = u16::from_le(self.queue.available_index);
         let slot = current_available_index % self.queue_size;
         let header_physical = self.queue_physical_base
@@ -425,6 +415,9 @@ impl<'a> VirtioMmioBlock<'a> {
         if status != 0 {
             return Err(VirtioError::DeviceRejectedRequest(status));
         }
+        if u32::from_le(used.length) < destination.len() as u32 + 1 {
+            return Err(VirtioError::InvalidUsedLength);
+        }
         Ok(())
     }
 
@@ -478,6 +471,23 @@ impl<'a> VirtioMmioBlock<'a> {
         let status = self.read_reg(REG_STATUS);
         self.write_reg(REG_STATUS, status | STATUS_FAILED);
     }
+}
+
+/// Validate a DMA buffer according to VirtIO's byte-addressed descriptor
+/// contract. Sector-sized transfers need not start on a sector boundary.
+fn validate_dma_buffer(length: usize, physical_address: u64) -> Result<(), VirtioError> {
+    if length == 0
+        || length % VIRTIO_BLOCK_SECTOR_SIZE != 0
+        || length > (u32::MAX - 1) as usize
+    {
+        return Err(VirtioError::InvalidBuffer);
+    }
+
+    physical_address
+        .checked_add(length as u64)
+        .filter(|end| *end <= (1u64 << 40))
+        .map(|_| ())
+        .ok_or(VirtioError::InvalidBuffer)
 }
 
 /// RedoxFS adapter. The backend supplies a translator that must verify the
@@ -544,6 +554,19 @@ mod tests {
             0
         );
         assert_eq!(core::mem::offset_of!(VirtioQueueMemory, used_flags) % 4, 0);
+    }
+
+    #[test]
+    fn dma_buffers_require_sector_sized_transfers_but_not_sector_alignment() {
+        assert_eq!(validate_dma_buffer(512, 0x1003), Ok(()));
+        assert_eq!(
+            validate_dma_buffer(511, 0x1000),
+            Err(VirtioError::InvalidBuffer)
+        );
+        assert_eq!(
+            validate_dma_buffer(512, (1u64 << 40) - 256),
+            Err(VirtioError::InvalidBuffer)
+        );
     }
 
     #[test]
