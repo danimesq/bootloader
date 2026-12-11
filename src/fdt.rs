@@ -870,7 +870,7 @@ mod tests {
 
     fn memory_fdt() -> Vec<u8> {
         let strings =
-            b"#address-cells\\0#size-cells\\0device_type\\0reg\\0ranges\\0";
+            b"#address-cells\0#size-cells\0device_type\0reg\0ranges\0";
         let mut structure = Vec::new();
 
         push_node(&mut structure, b"");
@@ -878,7 +878,7 @@ mod tests {
         push_property(&mut structure, strings, b"#size-cells", &2u32.to_be_bytes());
 
         push_node(&mut structure, b"memory@40000000");
-        push_property(&mut structure, strings, b"device_type", b"memory\\0");
+        push_property(&mut structure, strings, b"device_type", b"memory\0");
         let mut memory_reg = Vec::new();
         push_u32(&mut memory_reg, 0);
         push_u32(&mut memory_reg, 0x4000_0000);
