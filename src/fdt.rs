@@ -896,7 +896,7 @@ mod tests {
         // A nested memory-tagged node must not create a second root RAM bank.
         push_node(&mut structure, b"soc");
         push_node(&mut structure, b"memory@50000000");
-        push_property(&mut structure, strings, b"device_type", b"memory\\0");
+        push_property(&mut structure, strings, b"device_type", b"memory\0");
         let mut nested_reg = Vec::new();
         push_u32(&mut nested_reg, 0);
         push_u32(&mut nested_reg, 0x5000_0000);
