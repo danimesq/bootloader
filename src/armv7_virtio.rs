@@ -490,7 +490,7 @@ fn validate_dma_buffer(length: usize, physical_address: u64) -> Result<(), Virti
 /// RedoxFS adapter. The backend supplies a translator that must verify the
 /// requested buffer is physically contiguous and DMA-accessible.
 #[cfg(feature = "bootloader")]
-pub(crate) struct RedoxFsVirtioDisk<'a> {
+pub struct RedoxFsVirtioDisk<'a> {
     device: VirtioMmioBlock<'a>,
     buffer_physical_address: fn(*const u8, usize) -> Option<u64>,
 }

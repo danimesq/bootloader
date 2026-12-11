@@ -107,6 +107,27 @@ fn align_up(value: u64) -> Option<u64> {
     value.checked_add(PAGE_MASK).map(align_down)
 }
 
+/// Return the page envelope for a non-empty ELF virtual memory range.
+///
+/// ELF PT_LOAD addresses need not be page-aligned. The segment's exact byte
+/// offset is preserved by the caller when copying it into the contiguous image;
+/// only the page-table envelope is rounded outward.
+fn segment_virtual_page_range(
+    virtual_address: u64,
+    memory_size: u64,
+) -> Result<(u64, u64), &'static str> {
+    let end = virtual_address
+        .checked_add(memory_size)
+        .filter(|end| *end <= VIRTUAL_ADDRESS_LIMIT)
+        .ok_or("kernel PT_LOAD virtual range overflow")?;
+    let page_base = align_down(virtual_address);
+    let page_end = align_up(end).ok_or("kernel PT_LOAD page rounding overflow")?;
+    if page_end <= page_base {
+        return Err("kernel PT_LOAD has an empty page envelope");
+    }
+    Ok((page_base, page_end))
+}
+
 fn add_mapping(
     mappings: &mut [Mapping; MAX_MAPPINGS],
     count: &mut usize,
@@ -338,16 +359,12 @@ unsafe fn paging_create_inner(
     let mut virtual_end = 0u64;
     let mut segment_count = 0usize;
     for segment in image.load_segments() {
-        let start = u64::from(segment.virtual_address);
-        if start & PAGE_MASK != 0 {
-            return Err("kernel PT_LOAD virtual addresses must be 4 KiB aligned");
-        }
-        let end = start
-            .checked_add(u64::from(segment.memory_size))
-            .and_then(align_up)
-            .ok_or("kernel PT_LOAD virtual range overflow")?;
-        virtual_base = virtual_base.min(start);
-        virtual_end = virtual_end.max(end);
+        let (segment_page_base, segment_page_end) = segment_virtual_page_range(
+            u64::from(segment.virtual_address),
+            u64::from(segment.memory_size),
+        )?;
+        virtual_base = virtual_base.min(segment_page_base);
+        virtual_end = virtual_end.max(segment_page_end);
         segment_count += 1;
     }
 
@@ -436,11 +453,10 @@ unsafe fn paging_create_inner(
     // Preserve ELF PT_LOAD permissions instead of making the complete
     // kernel image writable and executable. Gaps between segments stay unmapped.
     for segment in image.load_segments() {
-        let segment_virtual_base = u64::from(segment.virtual_address);
-        let segment_virtual_end = segment_virtual_base
-            .checked_add(u64::from(segment.memory_size))
-            .and_then(align_up)
-            .ok_or("kernel PT_LOAD mapping range overflow")?;
+        let (segment_virtual_base, segment_virtual_end) = segment_virtual_page_range(
+            u64::from(segment.virtual_address),
+            u64::from(segment.memory_size),
+        )?;
         let physical_offset = segment_virtual_base
             .checked_sub(virtual_base)
             .ok_or("kernel PT_LOAD precedes the physical image base")?;
@@ -564,6 +580,28 @@ mod tests {
             writable: true,
             executable: false,
         }
+    }
+
+    #[test]
+    fn accepts_unaligned_kernel_pt_load_and_rounds_mapping_outward() {
+        let image_virtual_base = 0xF000_0000;
+        let (page_base, page_end) =
+            segment_virtual_page_range(0xF000_0034, 0x180).unwrap();
+
+        assert_eq!(page_base, 0xF000_0000);
+        assert_eq!(page_end, 0xF000_1000);
+        assert_eq!(page_base - image_virtual_base, 0);
+    }
+
+    #[test]
+    fn preserves_physical_offset_for_later_unaligned_kernel_pt_load() {
+        let image_virtual_base = 0xF000_0000;
+        let (page_base, page_end) =
+            segment_virtual_page_range(0xF000_1034, 0x900).unwrap();
+
+        assert_eq!(page_base, 0xF000_1000);
+        assert_eq!(page_end, 0xF000_2000);
+        assert_eq!(page_base - image_virtual_base, 0x1000);
     }
 
     #[test]
