@@ -11,8 +11,11 @@ use core::{
 
 #[path = "../fdt.rs"]
 mod fdt;
+#[path = "../armv7_memory.rs"]
+mod armv7_memory;
 
-use fdt::{FdtError, ValidatedFdt};
+use armv7_memory::{MemoryEntry, MemoryKind, MemoryMapError, MemoryMapSummary};
+use fdt::{FdtError, FdtMemoryDescription, PhysicalRange, ValidatedFdt};
 
 global_asm!(include_str!("../../asm/armv7/entry.S"));
 
@@ -26,6 +29,18 @@ struct DtbStorage([u8; QEMU_VIRT_DTB_WINDOW_SIZE]);
 
 // Keep an independent copy after the source region reserved by QEMU.
 static mut QEMU_DTB_COPY: DtbStorage = DtbStorage([0; QEMU_VIRT_DTB_WINDOW_SIZE]);
+
+const MEMORY_MAP_CAPACITY: usize = 1024;
+static mut QEMU_MEMORY_MAP: [MemoryEntry; MEMORY_MAP_CAPACITY] = [MemoryEntry {
+    base: 0,
+    size: 0,
+    kind: MemoryKind::Null,
+}; MEMORY_MAP_CAPACITY];
+
+unsafe extern "C" {
+    static __image_start: u8;
+    static __image_end: u8;
+}
 
 const PL011_BASE: usize = 0x0900_0000;
 const UART_DR: usize = 0x00;
