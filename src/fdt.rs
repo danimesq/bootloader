@@ -835,6 +835,101 @@ mod tests {
         bytes
     }
 
+    fn string_table_offset(strings: &[u8], name: &[u8]) -> u32 {
+        let mut needle = name.to_vec();
+        needle.push(0);
+        strings
+            .windows(needle.len())
+            .position(|window| window == needle.as_slice())
+            .unwrap() as u32
+    }
+
+    fn push_node(structure: &mut Vec<u8>, name: &[u8]) {
+        push_u32(structure, FDT_BEGIN_NODE);
+        structure.extend_from_slice(name);
+        structure.push(0);
+        while structure.len() % 4 != 0 {
+            structure.push(0);
+        }
+    }
+
+    fn push_property(
+        structure: &mut Vec<u8>,
+        strings: &[u8],
+        name: &[u8],
+        value: &[u8],
+    ) {
+        push_u32(structure, FDT_PROP);
+        push_u32(structure, value.len() as u32);
+        push_u32(structure, string_table_offset(strings, name));
+        structure.extend_from_slice(value);
+        while structure.len() % 4 != 0 {
+            structure.push(0);
+        }
+    }
+
+    fn memory_fdt() -> Vec<u8> {
+        let strings =
+            b"#address-cells\\0#size-cells\\0device_type\\0reg\\0ranges\\0";
+        let mut structure = Vec::new();
+
+        push_node(&mut structure, b"");
+        push_property(&mut structure, strings, b"#address-cells", &2u32.to_be_bytes());
+        push_property(&mut structure, strings, b"#size-cells", &2u32.to_be_bytes());
+
+        push_node(&mut structure, b"memory@40000000");
+        push_property(&mut structure, strings, b"device_type", b"memory\\0");
+        let mut memory_reg = Vec::new();
+        push_u32(&mut memory_reg, 0);
+        push_u32(&mut memory_reg, 0x4000_0000);
+        push_u32(&mut memory_reg, 0);
+        push_u32(&mut memory_reg, 0x0800_0000);
+        push_property(&mut structure, strings, b"reg", &memory_reg);
+        push_u32(&mut structure, FDT_END_NODE);
+
+        push_node(&mut structure, b"reserved-memory");
+        push_property(&mut structure, strings, b"#address-cells", &2u32.to_be_bytes());
+        push_property(&mut structure, strings, b"#size-cells", &2u32.to_be_bytes());
+        push_property(&mut structure, strings, b"ranges", &[]);
+        push_node(&mut structure, b"boot-reserved@40001000");
+        let mut reserved_reg = Vec::new();
+        push_u32(&mut reserved_reg, 0);
+        push_u32(&mut reserved_reg, 0x4000_1000);
+        push_u32(&mut reserved_reg, 0);
+        push_u32(&mut reserved_reg, 0x2000);
+        push_property(&mut structure, strings, b"reg", &reserved_reg);
+        push_u32(&mut structure, FDT_END_NODE);
+        push_u32(&mut structure, FDT_END_NODE);
+
+        push_u32(&mut structure, FDT_END_NODE);
+        push_u32(&mut structure, FDT_END);
+
+        let reservation_offset = HEADER_SIZE;
+        let structure_offset = reservation_offset + 32;
+        let strings_offset = structure_offset + structure.len();
+        let total_size = strings_offset + strings.len();
+        let mut bytes = vec![0u8; total_size];
+
+        bytes[0..4].copy_from_slice(&FDT_MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&(total_size as u32).to_be_bytes());
+        bytes[8..12].copy_from_slice(&(structure_offset as u32).to_be_bytes());
+        bytes[12..16].copy_from_slice(&(strings_offset as u32).to_be_bytes());
+        bytes[16..20].copy_from_slice(&(reservation_offset as u32).to_be_bytes());
+        bytes[20..24].copy_from_slice(&17u32.to_be_bytes());
+        bytes[24..28].copy_from_slice(&16u32.to_be_bytes());
+        bytes[32..36].copy_from_slice(&(strings.len() as u32).to_be_bytes());
+        bytes[36..40].copy_from_slice(&(structure.len() as u32).to_be_bytes());
+
+        // One FDT reservation-map entry followed by the all-zero terminator.
+        bytes[reservation_offset..reservation_offset + 8]
+            .copy_from_slice(&0x4000_2000u64.to_be_bytes());
+        bytes[reservation_offset + 8..reservation_offset + 16]
+            .copy_from_slice(&0x1000u64.to_be_bytes());
+        bytes[structure_offset..strings_offset].copy_from_slice(&structure);
+        bytes[strings_offset..].copy_from_slice(strings);
+        bytes
+    }
+
     fn property_fdt() -> Vec<u8> {
         let mut structure = Vec::new();
         push_u32(&mut structure, FDT_BEGIN_NODE);
@@ -863,6 +958,42 @@ mod tests {
         bytes[off_struct..off_strings].copy_from_slice(&structure);
         bytes[off_strings..].copy_from_slice(strings);
         bytes
+    }
+
+    #[test]
+    fn extracts_memory_nodes_reserved_memory_and_memreserve_entries() {
+        let bytes = memory_fdt();
+        let fdt = ValidatedFdt::new(&bytes, TEST_SOURCE).unwrap();
+        let description = fdt.memory_description().unwrap();
+
+        assert_eq!(description.ram().len(), 1);
+        assert_eq!(
+            description.ram()[0],
+            PhysicalRange {
+                base: 0x4000_0000,
+                size: 0x0800_0000,
+            }
+        );
+        assert_eq!(description.reserved().len(), 2);
+        assert!(description.reserved().contains(&PhysicalRange {
+            base: 0x4000_1000,
+            size: 0x2000,
+        }));
+        assert!(description.reserved().contains(&PhysicalRange {
+            base: 0x4000_2000,
+            size: 0x1000,
+        }));
+    }
+
+    #[test]
+    fn rejects_fdt_without_a_memory_node() {
+        let bytes = minimal_fdt();
+        let fdt = ValidatedFdt::new(&bytes, TEST_SOURCE).unwrap();
+
+        assert_eq!(
+            fdt.memory_description().err(),
+            Some(FdtError::MissingMemoryNodes)
+        );
     }
 
     #[test]
