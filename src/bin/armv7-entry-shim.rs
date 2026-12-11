@@ -142,7 +142,6 @@ fn report_preserved_fdt(copy: fdt::PreservedFdt) {
     serial_write(b"\r\n");
 }
 
-
 fn preserved_qemu_memory_description() -> Result<FdtMemoryDescription, FdtError> {
     // Parse the retained copy, not the firmware/QEMU-owned source window.
     let source_ptr = unsafe { ptr::addr_of!(QEMU_DTB_COPY.0).cast::<u8>() };
