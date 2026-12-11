@@ -369,9 +369,9 @@ mod tests {
 
         let summary = build(&ram, &reservations, &platform, &mut output).unwrap();
 
-        assert_eq!(summary.entries, 3);
+        assert_eq!(summary.entries, 4);
         assert_eq!(summary.reserved_entries, 2);
-        assert_eq!(summary.free_entries, 1);
+        assert_eq!(summary.free_entries, 2);
         assert_eq!(output[0].base, 0x4000_0000);
         assert_eq!(output[0].size, 0x0010_0000);
         assert_eq!(output[0].kind, MemoryKind::Reserved);
@@ -381,6 +381,8 @@ mod tests {
         assert_eq!(output[2].base, 0x4100_1000);
         assert_eq!(output[2].size, 0x0000_3000);
         assert_eq!(output[2].kind, MemoryKind::Reserved);
+        assert_eq!(output[3].base, 0x4100_4000);
+        assert_eq!(output[3].kind, MemoryKind::Free);
         assert_eq!(summary.free_bytes + summary.reserved_bytes, 0x0400_0000);
     }
 
