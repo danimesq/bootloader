@@ -227,9 +227,7 @@ fn push_range(
     len: &mut usize,
     range: PhysicalRange,
 ) -> Result<(), MemoryMapError> {
-    let slot = ranges
-        .get_mut(*len)
-        .ok_or(MemoryMapError::TooManyRanges)?;
+    let slot = ranges.get_mut(*len).ok_or(MemoryMapError::TooManyRanges)?;
     *slot = range;
     *len += 1;
     Ok(())
