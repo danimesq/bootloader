@@ -16,8 +16,8 @@ mod fdt;
 #[path = "../memory_abi.rs"]
 mod memory_abi;
 
-use armv7_memory::{FdtMemoryMapError, MemoryEntry, MemoryKind, MemoryMapSummary};
-use fdt::{FdtError, PhysicalRange};
+use armv7_memory::{FdtMemoryMapError, MemoryEntry, MemoryKind, MemoryMapError, MemoryMapSummary};
+use fdt::{FdtError, PhysicalRange, ValidatedFdt};
 
 global_asm!(include_str!("../../asm/armv7/entry.S"));
 
@@ -186,7 +186,7 @@ fn report_memory_map(summary: MemoryMapSummary) {
     serial_write_hex_u64(summary.reserved_bytes);
     serial_write(b"\r\n");
 
-    let map_ptr = unsafe { ptr::addr_of!(QEMU_MEMORY_MAP).cast::<MemoryEntry>() };
+    let map_ptr = ptr::addr_of!(QEMU_MEMORY_MAP).cast::<MemoryEntry>();
     for index in 0..summary.entries {
         let entry = unsafe { ptr::read(map_ptr.add(index)) };
         serial_write(b"ARMV7: MEMORY RANGE BASE=");
