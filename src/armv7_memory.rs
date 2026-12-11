@@ -11,37 +11,9 @@ const PAGE_MASK: u64 = PAGE_SIZE - 1;
 const PHYSICAL_ADDRESS_LIMIT: u64 = 1u64 << 40;
 const MAX_WORK_RANGES: usize = 128;
 
-/// Shared bootloader/kernel memory kind discriminants.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u64)]
-pub(crate) enum MemoryKind {
-    Null = 0,
-    Free = 1,
-    Reclaim = 2,
-    Reserved = 3,
-}
-
-/// The ARMv7 map record uses the same 24-byte layout as OsMemoryEntry.
-#[derive(Clone, Copy, Debug)]
-#[repr(C, packed(8))]
-pub(crate) struct MemoryEntry {
-    pub(crate) base: u64,
-    pub(crate) size: u64,
-    pub(crate) kind: MemoryKind,
-}
-
-const _: () = {
-    assert!(core::mem::size_of::<MemoryKind>() == 8);
-    assert!(core::mem::size_of::<MemoryEntry>() == 24);
-    assert!(core::mem::align_of::<MemoryEntry>() == 8);
-    assert!(core::mem::offset_of!(MemoryEntry, base) == 0);
-    assert!(core::mem::offset_of!(MemoryEntry, size) == 8);
-    assert!(core::mem::offset_of!(MemoryEntry, kind) == 16);
-    assert!(MemoryKind::Null as u64 == 0);
-    assert!(MemoryKind::Free as u64 == 1);
-    assert!(MemoryKind::Reclaim as u64 == 2);
-    assert!(MemoryKind::Reserved as u64 == 3);
-};
+// Write the exact shared ABI records consumed by KernelArgs. The layout,
+// alignment and discriminants are asserted centrally in src/os/mod.rs.
+use crate::os::{OsMemoryEntry as MemoryEntry, OsMemoryKind as MemoryKind};
 
 /// Errors that prevent producing a safe, non-overlapping physical memory map.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
