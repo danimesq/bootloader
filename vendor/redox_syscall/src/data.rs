@@ -385,18 +385,21 @@ impl DerefMut for ProcSchemeAttrs {
         }
     }
 }
+#[cfg(not(target_arch = "arm"))]
 #[derive(Copy, Clone, Debug, Default)]
 #[repr(C)]
 pub struct CtxtStsBuf {
     pub status: usize,
     pub excp: crate::Exception,
 }
+#[cfg(not(target_arch = "arm"))]
 impl Deref for CtxtStsBuf {
     type Target = [u8];
     fn deref(&self) -> &[u8] {
         unsafe { slice::from_raw_parts(self as *const Self as *const u8, mem::size_of::<Self>()) }
     }
 }
+#[cfg(not(target_arch = "arm"))]
 impl DerefMut for CtxtStsBuf {
     fn deref_mut(&mut self) -> &mut [u8] {
         unsafe {
