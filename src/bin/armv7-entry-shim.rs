@@ -142,6 +142,77 @@ fn report_preserved_fdt(copy: fdt::PreservedFdt) {
     serial_write(b"\r\n");
 }
 
+
+fn preserved_qemu_memory_description() -> Result<FdtMemoryDescription, FdtError> {
+    // Parse the retained copy, not the firmware/QEMU-owned source window.
+    let source_ptr = unsafe { ptr::addr_of!(QEMU_DTB_COPY.0).cast::<u8>() };
+    let source = unsafe {
+        core::slice::from_raw_parts(source_ptr, QEMU_VIRT_DTB_WINDOW_SIZE)
+    };
+    let fdt = ValidatedFdt::new(source, source_ptr as u64)?;
+    fdt.memory_description()
+}
+
+fn build_qemu_memory_map(
+    description: &FdtMemoryDescription,
+) -> Result<MemoryMapSummary, MemoryMapError> {
+    let image_base = unsafe { ptr::addr_of!(__image_start) as u64 };
+    let image_end = unsafe { ptr::addr_of!(__image_end) as u64 };
+    let image_size = image_end
+        .checked_sub(image_base)
+        .filter(|size| *size > 0)
+        .ok_or(MemoryMapError::InvalidRange)?;
+
+    // The QEMU boot-data/DTB window and the complete shim image (including
+    // stack, copied FDT and map buffer) must never be exposed as Free RAM.
+    let platform_reservations = [
+        PhysicalRange {
+            base: QEMU_VIRT_DTB_BASE as u64,
+            size: QEMU_VIRT_DTB_WINDOW_SIZE as u64,
+        },
+        PhysicalRange {
+            base: image_base,
+            size: image_size,
+        },
+    ];
+
+    let map_ptr = unsafe { ptr::addr_of_mut!(QEMU_MEMORY_MAP).cast::<MemoryEntry>() };
+    let map = unsafe { core::slice::from_raw_parts_mut(map_ptr, MEMORY_MAP_CAPACITY) };
+
+    armv7_memory::build(
+        description.ram(),
+        description.reserved(),
+        &platform_reservations,
+        map,
+    )
+}
+
+fn report_memory_map(summary: MemoryMapSummary) {
+    serial_write(b"ARMV7: MEMORY MAP BUILT\r\n");
+    serial_write(b"ARMV7: MEMORY ENTRIES=");
+    serial_write_hex_u64(summary.entries as u64);
+    serial_write(b" FREE_BYTES=");
+    serial_write_hex_u64(summary.free_bytes);
+    serial_write(b" RESERVED_BYTES=");
+    serial_write_hex_u64(summary.reserved_bytes);
+    serial_write(b"\r\n");
+
+    let map_ptr = unsafe { ptr::addr_of!(QEMU_MEMORY_MAP).cast::<MemoryEntry>() };
+    for index in 0..summary.entries {
+        let entry = unsafe { ptr::read(map_ptr.add(index)) };
+        serial_write(b"ARMV7: MEMORY RANGE BASE=");
+        serial_write_hex_u64(entry.base);
+        serial_write(b" SIZE=");
+        serial_write_hex_u64(entry.size);
+        match entry.kind {
+            MemoryKind::Free => serial_write(b" KIND=FREE\r\n"),
+            MemoryKind::Reserved => serial_write(b" KIND=RESERVED\r\n"),
+            MemoryKind::Reclaim => serial_write(b" KIND=RECLAIM\r\n"),
+            MemoryKind::Null => serial_write(b" KIND=NULL\r\n"),
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn armv7_entry_rust() -> ! {
     serial_init();
@@ -153,6 +224,24 @@ pub extern "C" fn armv7_entry_rust() -> ! {
             serial_write(b"ARMV7: FDT VALIDATED\r\n");
             serial_write(b"ARMV7: FDT PRESERVED\r\n");
             report_preserved_fdt(copy);
+
+            match preserved_qemu_memory_description() {
+                Ok(description) => match build_qemu_memory_map(&description) {
+                    Ok(summary) => report_memory_map(summary),
+                    Err(error) => {
+                        serial_write(b"ARMV7: MEMORY MAP ERROR ");
+                        serial_write(error.as_str().as_bytes());
+                        serial_write(b"\r\n");
+                        halt();
+                    }
+                },
+                Err(error) => {
+                    serial_write(b"ARMV7: FDT MEMORY ERROR ");
+                    serial_write(error.as_str().as_bytes());
+                    serial_write(b"\r\n");
+                    halt();
+                }
+            }
         }
         Err(error) => {
             serial_write(b"ARMV7: FDT ERROR ");
