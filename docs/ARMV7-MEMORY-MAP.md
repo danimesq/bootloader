@@ -1,8 +1,8 @@
 # 🌈 ARMv7 physical memory map and reservations
 
-**Status:** implemented and exercised by the isolated QEMU virt AArch32 smoke
-path. The result is not yet wired into the production bootloader's
-`OsMemoryEntry` array or the final `KernelArgs` producer.
+**Status:** the builder is exercised by the isolated QEMU virt AArch32 smoke
+path, and a production-facing adapter now writes directly into the shared
+`AREAS` array. The adapter is not yet called by a production ARMv7 backend.
 
 ## 🌈 Input sources
 
@@ -18,6 +18,12 @@ The builder consumes three sources of physical ranges:
    smoke fixture reserves the first 1 MiB containing its generated DTB/boot
    data, plus the complete linker-defined image interval from
    `__image_start` through `__image_end`.
+
+The validated FDT memory description also records enabled nodes compatible
+with `virtio,mmio` and their `reg` ranges in a separate list. Those MMIO
+ranges are never emitted as Free RAM. The current parser exposes the parent
+bus addresses and the probe requires identity translation; a backend must
+translate non-identity `ranges` before touching the device.
 
 Cell counts are read only from the root and `/reserved-memory` contexts.
 Unrelated subtrees such as `/cpus` may validly use `#size-cells = 0`; those
@@ -94,13 +100,18 @@ output-capacity failures.
 
 ## 🌈 Explicit boundaries
 
-This is a tested memory-map builder and QEMU fixture, not yet the production
-AArch32 loader memory map. Its output is held in the shim's private static
-buffer and is not passed to the kernel. The next integration work must move
-this result into the real loader's `OsMemoryEntry` array, include every
-loader-owned allocation (kernel, stack, environment, initfs, page tables and
-memory-map storage), preserve the FDT copy through handoff, and populate
-`KernelArgs.areas_base` / `areas_size` consistently.
+The builder is available through `install_armv7_memory_map()` in
+`src/main.rs`. It clears and fills the real static `AREAS` table from a
+retained FDT copy and caller-supplied platform reservations. On AArch32,
+`KernelArgs.areas_base` points at that same array and `areas_size` reports
+the initialized entry prefix, not the full 1,024-entry capacity.
+
+The helper is not yet invoked by a production ARMv7 `Os` backend. That
+backend must pass the retained FDT, reserve every loader-owned allocation
+(kernel segments, stack, environment, initfs, page tables, DMA queue and the
+AREAS storage itself), and preserve all referenced objects through handoff.
+The isolated smoke executable still uses its own private output buffer and
+does not prove that the production `KernelArgs` reaches the kernel.
 
 The current builder deliberately emits only Free and Reserved. Reclaimable
 initfs or other loader allocations can be classified in a later producer

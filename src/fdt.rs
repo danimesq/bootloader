@@ -48,6 +48,7 @@ pub(crate) enum FdtError {
     MissingMemoryReg,
     UnsupportedDynamicReservation,
     InvalidReservedMemoryRanges,
+    TooManyVirtioMmioDevices,
 }
 
 impl FdtError {
@@ -82,6 +83,7 @@ impl FdtError {
             Self::MissingMemoryReg => "missing-memory-reg",
             Self::UnsupportedDynamicReservation => "unsupported-dynamic-reservation",
             Self::InvalidReservedMemoryRanges => "invalid-reserved-memory-ranges",
+            Self::TooManyVirtioMmioDevices => "too-many-virtio-mmio-devices",
         }
     }
 }
@@ -120,6 +122,8 @@ pub(crate) struct FdtMemoryDescription {
     ram_len: usize,
     reserved: [PhysicalRange; 64],
     reserved_len: usize,
+    virtio_mmio: [PhysicalRange; 64],
+    virtio_mmio_len: usize,
 }
 
 impl FdtMemoryDescription {
@@ -129,6 +133,8 @@ impl FdtMemoryDescription {
             ram_len: 0,
             reserved: [PhysicalRange::EMPTY; 64],
             reserved_len: 0,
+            virtio_mmio: [PhysicalRange::EMPTY; 64],
+            virtio_mmio_len: 0,
         }
     }
 
@@ -138,6 +144,12 @@ impl FdtMemoryDescription {
 
     pub(crate) fn reserved(&self) -> &[PhysicalRange] {
         &self.reserved[..self.reserved_len]
+    }
+
+    /// Physical MMIO register ranges for nodes declaring compatible
+    /// "virtio,mmio". Child bus translations must be identity-mapped.
+    pub(crate) fn virtio_mmio(&self) -> &[PhysicalRange] {
+        &self.virtio_mmio[..self.virtio_mmio_len]
     }
 
     fn add_ram(&mut self, range: PhysicalRange) -> Result<(), FdtError> {
@@ -159,6 +171,17 @@ impl FdtMemoryDescription {
             .ok_or(FdtError::TooManyReservedRanges)?;
         *slot = range;
         self.reserved_len += 1;
+        Ok(())
+    }
+
+    fn add_virtio_mmio(&mut self, range: PhysicalRange) -> Result<(), FdtError> {
+        validate_physical_range(range)?;
+        let slot = self
+            .virtio_mmio
+            .get_mut(self.virtio_mmio_len)
+            .ok_or(FdtError::TooManyVirtioMmioDevices)?;
+        *slot = range;
+        self.virtio_mmio_len += 1;
         Ok(())
     }
 }
@@ -371,6 +394,7 @@ impl<'a> ValidatedFdt<'a> {
                         is_memory_name: depth == 1
                             && (name == b"memory" || name.starts_with(b"memory@")),
                         device_type_memory: false,
+                        is_virtio_mmio: false,
                         enabled: true,
                         reg: None,
                         has_dynamic_size: false,
@@ -409,6 +433,17 @@ impl<'a> ValidatedFdt<'a> {
                             )?;
                         } else if node.has_dynamic_size {
                             return Err(FdtError::UnsupportedDynamicReservation);
+                        }
+                    }
+
+                    if node.enabled && node.is_virtio_mmio {
+                        if let Some(reg) = node.reg {
+                            append_virtio_mmio_ranges(
+                                reg,
+                                node.parent_address_cells,
+                                node.parent_size_cells,
+                                description,
+                            )?;
                         }
                     }
                 }
@@ -456,6 +491,11 @@ impl<'a> ValidatedFdt<'a> {
                         }
                         b"device_type" => {
                             node.device_type_memory = depth == 1 && value == b"memory\0";
+                        }
+                        b"compatible" => {
+                            node.is_virtio_mmio = value
+                                .split(|byte| *byte == 0)
+                                .any(|compatible| compatible == b"virtio,mmio");
                         }
                         b"reg" => node.reg = Some(value),
                         b"size" => node.has_dynamic_size = true,
@@ -534,6 +574,7 @@ struct NodeFrame<'a> {
     is_reserved_child: bool,
     is_memory_name: bool,
     device_type_memory: bool,
+    is_virtio_mmio: bool,
     enabled: bool,
     reg: Option<&'a [u8]>,
     has_dynamic_size: bool,
@@ -551,6 +592,7 @@ impl NodeFrame<'_> {
         is_reserved_child: false,
         is_memory_name: false,
         device_type_memory: false,
+        is_virtio_mmio: false,
         enabled: true,
         reg: None,
         has_dynamic_size: false,
@@ -610,6 +652,29 @@ fn append_reg_ranges(
         }
     }
 
+    Ok(())
+}
+
+fn append_virtio_mmio_ranges(
+    reg: &[u8],
+    address_cells: u32,
+    size_cells: u32,
+    description: &mut FdtMemoryDescription,
+) -> Result<(), FdtError> {
+    if !(1..=2).contains(&address_cells) || !(1..=2).contains(&size_cells) {
+        return Err(FdtError::UnsupportedCellCount);
+    }
+    let tuple_size = (address_cells as usize + size_cells as usize) * 4;
+    if reg.is_empty() || reg.len() % tuple_size != 0 {
+        return Err(FdtError::InvalidRegLength);
+    }
+
+    for tuple in reg.chunks_exact(tuple_size) {
+        let address_size = address_cells as usize * 4;
+        let base = read_cells(&tuple[..address_size], address_cells)?;
+        let size = read_cells(&tuple[address_size..], size_cells)?;
+        description.add_virtio_mmio(PhysicalRange { base, size })?;
+    }
     Ok(())
 }
 
@@ -857,7 +922,7 @@ mod tests {
     }
 
     fn memory_fdt() -> Vec<u8> {
-        let strings = b"#address-cells\0#size-cells\0device_type\0reg\0ranges\0";
+        let strings = b"#address-cells\0#size-cells\0device_type\0reg\0ranges\0compatible\0";
         let mut structure = Vec::new();
 
         push_node(&mut structure, b"");
@@ -903,6 +968,22 @@ mod tests {
         push_u32(&mut nested_reg, 0);
         push_u32(&mut nested_reg, 0x0010_0000);
         push_property(&mut structure, strings, b"reg", &nested_reg);
+        push_u32(&mut structure, FDT_END_NODE);
+
+        // The VirtIO-MMIO node is discovered by its compatible string and reg.
+        push_node(&mut structure, b"virtio_mmio@a000000");
+        push_property(
+            &mut structure,
+            strings,
+            b"compatible",
+            b"virtio,mmio\0",
+        );
+        let mut virtio_reg = Vec::new();
+        push_u32(&mut virtio_reg, 0);
+        push_u32(&mut virtio_reg, 0x0A00_0000);
+        push_u32(&mut virtio_reg, 0);
+        push_u32(&mut virtio_reg, 0x200);
+        push_property(&mut structure, strings, b"reg", &virtio_reg);
         push_u32(&mut structure, FDT_END_NODE);
         push_u32(&mut structure, FDT_END_NODE);
 
@@ -1201,4 +1282,19 @@ mod tests {
             Some(FdtError::OverlappingRegions)
         );
     }
+    #[test]
+    fn discovers_virtio_mmio_ranges_from_compatible_nodes() {
+        let bytes = memory_fdt();
+        let fdt = ValidatedFdt::new(&bytes, TEST_SOURCE).unwrap();
+        let description = fdt.memory_description().unwrap();
+
+        assert_eq!(
+            description.virtio_mmio(),
+            &[PhysicalRange {
+                base: 0x0A00_0000,
+                size: 0x200,
+            }]
+        );
+    }
+
 }

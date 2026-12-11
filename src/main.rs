@@ -31,6 +31,12 @@ mod os;
 mod arch;
 #[cfg(any(target_arch = "arm", test))]
 mod armv7_memory;
+#[cfg(any(target_arch = "arm", test))]
+mod armv7_elf;
+#[cfg(any(target_arch = "arm", test))]
+mod armv7_lpae;
+#[cfg(any(target_arch = "arm", test))]
+mod armv7_virtio;
 mod editor;
 #[cfg(any(target_arch = "arm", test))]
 mod fdt;
@@ -82,6 +88,38 @@ pub fn areas_clear() {
             };
         }
     }
+}
+
+/// Replace the production AREAS table with the validated ARMv7 FDT map.
+///
+/// The platform backend must pass a retained FDT copy and reservations for
+/// every loader-owned allocation. AREAS itself lives inside the loader image,
+/// so the image reservation must cover this table through kernel handoff.
+#[cfg(any(target_arch = "arm", test))]
+pub(crate) fn install_armv7_memory_map(
+    fdt_bytes: &[u8],
+    fdt_physical_base: u64,
+    platform_reservations: &[fdt::PhysicalRange],
+) -> Result<armv7_memory::MemoryMapSummary, armv7_memory::FdtMemoryMapError> {
+    areas_clear();
+
+    let areas_pointer = unsafe { ptr::addr_of_mut!(AREAS).cast::<OsMemoryEntry>() };
+    let areas = unsafe { slice::from_raw_parts_mut(areas_pointer, 1024) };
+    let summary = match armv7_memory::build_from_fdt(
+        fdt_bytes,
+        fdt_physical_base,
+        platform_reservations,
+        areas,
+    ) {
+        Ok(summary) => summary,
+        Err(error) => return Err(error),
+    };
+
+    // KernelArgs describes only initialized records, not the reserved capacity.
+    unsafe {
+        AREAS_LEN = summary.entries;
+    }
+    Ok(summary)
 }
 
 pub static mut KERNEL_64BIT: bool = false;
@@ -728,7 +766,16 @@ fn main(os: &impl Os) -> (usize, u64, KernelArgs) {
         hwdesc_base,
         hwdesc_size,
         areas_base: unsafe { AREAS.as_ptr() as u64 },
-        areas_size: unsafe { (AREAS.len() * mem::size_of::<OsMemoryEntry>()) as u64 },
+        areas_size: {
+            #[cfg(target_arch = "arm")]
+            {
+                unsafe { (AREAS_LEN * mem::size_of::<OsMemoryEntry>()) as u64 }
+            }
+            #[cfg(not(target_arch = "arm"))]
+            {
+                unsafe { (AREAS.len() * mem::size_of::<OsMemoryEntry>()) as u64 }
+            }
+        },
         bootstrap_base,
         bootstrap_size,
     };

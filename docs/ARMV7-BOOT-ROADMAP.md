@@ -6,9 +6,12 @@ new capability without pretending that a compile-only check is a successful boot
 
 ## 🌈 Scope of the current PR
 
-The current PR establishes the shared boot ABI, adds a producer-side
-preflight validator, and includes an isolated AArch32 entry/FDT/memory-map
-smoke executable.
+The current branch establishes the shared boot ABI and preflight validator,
+keeps the isolated AArch32 entry/FDT/memory-map smoke executable, and adds
+production-facing ARMv7 building blocks for memory-map installation, FDT
+VirtIO discovery, ELF32 loading, LPAE descriptors and block I/O. These blocks
+are independently testable; the production AArch32 backend and full kernel
+handoff are still outstanding.
 
 Included:
 
@@ -31,6 +34,15 @@ Included:
 - Ignore unrelated cell-count properties such as /cpus #size-cells = 0 when
   interpreting root memory tuples; reject unsupported dynamic reservations.
 - Build sorted, non-overlapping 24-byte memory entries from declared RAM only.
+- Expose an adapter that writes the FDT-derived map directly into the shared
+  production AREAS array used by KernelArgs.
+- Extract FDT nodes compatible with virtio,mmio and their reg ranges.
+- Validate ELF32 little-endian ARM executables and every PT_LOAD segment,
+  including executable entry coverage, overlap, alignment and BSS zeroing.
+- Build ARMv7 LPAE L1/L2/L3 long-descriptor tables from a caller-owned pool,
+  with memory attributes and access permissions.
+- Provide a bounded VirtIO-MMIO v2 block reader and a read-only RedoxFS Disk
+  adapter with an explicit DMA-buffer physical-address translator.
 - Round RAM inward and reservations outward to 4 KiB pages; merge reservations,
   reject overlapping RAM banks, and keep MMIO/non-RAM addresses out of Free.
 - Reserve the QEMU DTB/boot-data window and the complete linker-defined shim ELF.
@@ -40,14 +52,17 @@ Included:
   kernel loading.
 - Preserve the existing x86, AArch64 and RISC-V boot paths.
 
-This is still not an AArch32 production loader. The target builds an isolated
-entry/FDT/memory-map smoke executable; its fixed QEMU DTB source address is a
-fixture-specific discovery rule, not a universal firmware register ABI. The
-memory map is held in the shim's own buffer and is not yet emitted by the real
-bootloader's Os backend or passed through KernelArgs. Kernel/initfs storage,
-stack, environment and future page tables are not allocated by this test.
-Host unit tests exercise parsing and map construction without claiming a
-complete ARM boot.
+This is still not a complete AArch32 production loader. The target builds
+an isolated entry/FDT/memory-map smoke executable; its fixed QEMU DTB source
+address is a fixture-specific discovery rule, not a universal firmware
+register ABI. The shared production-facing helper can now install an FDT map
+directly in AREAS, and the ARMv7 KernelArgs producer reports the initialized
+record prefix rather than the full 1,024-entry capacity. No ARMv7 Os backend
+calls that helper yet, so the real boot path does not produce or consume this
+map today. The VirtIO, ELF32 and LPAE modules provide independently testable
+contracts, but no production allocator, complete filesystem startup, MMU
+enable sequence or final kernel handoff is wired to them. Host tests and the
+standalone QEMU smoke remain evidence for components, not a complete ARM boot.
 
 ## 🌈 Proposed follow-up pull requests
 
@@ -93,53 +108,67 @@ remaining RAM. Host tests cover page rounding, reservation subtraction,
 merging, overlapping RAM rejection, MMIO exclusion, range overflow and
 capacity failures.
 
-This output is still private to the standalone shim. It is not the production
-OsMemoryEntry array and is not yet wired to KernelArgs. The production loader
-integration must include every real loader-owned allocation, preserve the FDT
-copy through handoff and supply the resulting table through areas_base/areas_size.
+The FDT builder is now also available through
+install_armv7_memory_map(), which writes directly into the production static
+AREAS array. On target_arch=arm, KernelArgs.areas_base points at that same
+array and areas_size covers exactly the initialized records. The caller must
+pass a retained FDT copy and reserve every loader-owned allocation, including
+the loader image that contains AREAS. This helper is not called by a
+production ARMv7 backend yet; adding that backend and proving the resulting
+KernelArgs at handoff remains required.
 
 ### 🌈 Storage and RedoxFS access
 
-Add only the storage path required by the first supported platform.
+The first block-I/O building block is now present:
 
-- Choose the first supported boot medium and its device interface.
-- For QEMU virt, evaluate the platform's available virtio transport and use a
-  small block-device implementation rather than importing unrelated UEFI code.
-- Read and validate the RedoxFS volume.
-- Keep device discovery and block I/O separate from the common filesystem flow.
+- FDT parsing collects reg ranges from enabled nodes compatible with
+  virtio,mmio. The current probe accepts only ranges whose parent-bus address
+  is already directly accessible; non-identity ranges still need translation.
+- The VirtIO-MMIO v2 reader negotiates VERSION_1, configures a bounded queue,
+  polls synchronously with a timeout, and reads 512-byte sectors.
+- The RedoxFS Disk adapter converts RedoxFS block numbers to VirtIO sectors.
+  It is read-only and requires the backend to supply a DMA translation
+  callback that validates physical contiguity.
 
-Acceptance: the loader can read the kernel and initfs files from a known test
-image, with deterministic failure diagnostics when the device or volume is absent.
+Still required: an ARMv7 Os backend must map the discovered MMIO region as
+Device memory, allocate and reserve DMA queue memory, attach the device,
+provide a contiguous-buffer translator, and open the RedoxFS volume. The
+transport and adapter are not yet invoked by the common boot path.
+
+Acceptance: the production loader reads kernel and initfs files from a known
+RedoxFS image, with deterministic diagnostics when the device or volume is
+absent.
 
 ### 🌈 ELF32 kernel and initfs loading
 
-Implement the AArch32 image-loading path as a separately testable unit.
+The allocation-free ELF32 parser and PT_LOAD copier are now implemented
+in src/armv7_elf.rs:
 
-- Validate ELF32, little-endian headers and ARM machine type.
-- Validate program-header bounds and each PT_LOAD segment.
-- Allocate and populate the required load segments, honoring file size,
-  memory size, alignment and zero-filled tails.
-- Validate the entry point and ensure it lies in an executable loaded segment.
-- Allocate the bootstrap/initfs, environment and boot stack.
-- Reject address overflow, overlap and unsupported ELF features explicitly.
+- Require ELF32, little-endian, ET_EXEC and EM_ARM.
+- Bound the program-header table and every file-backed segment.
+- Reject p_filesz greater than p_memsz, invalid alignment, 32-bit range
+  overflow, overlapping load ranges and an entry outside executable PT_LOAD.
+- Expose validated segment metadata; copy_load_segment copies file bytes and
+  zeros the remaining p_memsz tail.
 
-Acceptance: tests prove segment placement and rejection behavior; a test image
-can be loaded without transferring control to it.
+The production allocator still has to reserve each destination range, populate
+all segments, choose the kernel mapping policy and load the bootstrap/initfs,
+environment and boot stack. Tests cover parsing, entry validation and BSS
+zeroing; they do not execute a kernel image.
 
 ### 🌈 ARMv7 LPAE page tables
 
-Implement AArch32 LPAE separately from the existing AArch64 page-table builder.
+The separate ARMv7 LPAE table builder is now implemented in
+src/armv7_lpae.rs. It produces a three-level, 4 KiB-granule table from
+caller-supplied physically contiguous table storage, supports 40-bit output
+addresses, and encodes Normal WB, Device, Normal NC and Normal WT attributes,
+privileged read-only permissions, AF and execute-never bits.
 
-- Define ARMv7 long-descriptor table and block/page formats.
-- Check CPU support and the implemented physical-address width.
-- Map the loader transition code, kernel, stack, KernelArgs, FDT, memory map,
-  initfs and required MMIO regions.
-- Apply correct normal-memory and device-memory attributes.
-- Keep the mappings needed across the MMU transition valid.
-- Test descriptor encoding and address-boundary behavior on the host.
-
-Acceptance: the table builder produces validated descriptors and a documented
-mapping plan. A successful table build alone is not a successful MMU transition.
+Still required: detect LPAE and the CPU's implemented PA width, reserve and
+populate the table pool, map every live loader/kernel/FDT/AREAS/stack/initfs
+range plus required MMIO, then program the ARMv7 translation registers with
+the architecture-required barriers and TLB maintenance. The builder is not a
+MMU-enable routine and does not prove that the mappings are sufficient.
 
 ### 🌈 CPU state and kernel handoff
 
@@ -177,13 +206,16 @@ marker. A standalone binary printing to serial is not sufficient evidence.
 
 The intended dependency chain is:
 
-1. Shared ABI, preflight validation, isolated AArch32 entry shim, QEMU FDT validation/preservation and smoke memory-map construction (current PR).
-2. Production memory-map integration with the real loader's OsMemoryEntry array and KernelArgs.
-3. Storage and RedoxFS access.
-4. ELF32 kernel and initfs loading.
-5. ARMv7 LPAE page tables.
-6. CPU state and final kernel handoff.
-7. End-to-end QEMU boot and CI acceptance.
+1. Shared ABI, preflight, isolated entry shim, FDT validation, smoke map and
+   the production AREAS adapter (adapter exists; backend invocation pending).
+2. FDT-based VirtIO-MMIO discovery and the block/RedoxFS adapter (driver exists;
+   real device attach and filesystem open pending).
+3. ELF32 PT_LOAD parsing/copying (parser exists; allocator and kernel/initfs
+   loading integration pending).
+4. LPAE table construction (builder exists; CPU detection, full mapping plan
+   and MMU transition pending).
+5. ARMv7 CPU state, assembly handoff and kstart entry.
+6. Full QEMU boot and CI acceptance through ARMV7: KMAIN ENTERED.
 
 Some implementation details may be developed in parallel after their interfaces
 are agreed, but the integration PR must consume the real outputs of every stage.

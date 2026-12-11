@@ -9,6 +9,15 @@ use core::{
     ptr,
 };
 
+#[allow(dead_code)]
+#[path = "../armv7_elf.rs"]
+mod armv7_elf;
+#[allow(dead_code)]
+#[path = "../armv7_lpae.rs"]
+mod armv7_lpae;
+#[allow(dead_code)]
+#[path = "../armv7_virtio.rs"]
+mod armv7_virtio;
 #[path = "../armv7_memory.rs"]
 mod armv7_memory;
 #[path = "../fdt.rs"]

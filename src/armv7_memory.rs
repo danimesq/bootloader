@@ -60,6 +60,12 @@ impl FdtMemoryMapError {
     }
 }
 
+impl From<MemoryMapError> for FdtMemoryMapError {
+    fn from(error: MemoryMapError) -> Self {
+        Self::MemoryMap(error)
+    }
+}
+
 /// Validate an FDT, extract its RAM/reservations, and emit the shared kernel ABI.
 ///
 /// This is the common FDT-to-OsMemoryEntry pipeline for both the isolated
