@@ -7,7 +7,8 @@ new capability without pretending that a compile-only check is a successful boot
 ## 🌈 Scope of the current PR
 
 The current PR establishes the shared boot ABI, adds a producer-side
-preflight validator and includes an isolated AArch32 entry-shim smoke executable.
+preflight validator, and includes an isolated AArch32 entry/FDT/memory-map
+smoke executable.
 
 Included:
 
@@ -25,15 +26,27 @@ Included:
   and the structure token/property-name boundaries.
 - Copy the complete FDT into page-aligned private storage, rejecting undersized,
   out-of-range and physically overlapping source/destination ranges.
-- Require serial evidence for both FDT validation and preservation in QEMU.
-- Keep the entry/FDT probe separate from production UEFI dispatch and kernel loading.
+- Extract RAM from root memory nodes and reservations from the FDT reservation
+  map plus concrete /reserved-memory child reg ranges.
+- Ignore unrelated cell-count properties such as /cpus #size-cells = 0 when
+  interpreting root memory tuples; reject unsupported dynamic reservations.
+- Build sorted, non-overlapping 24-byte memory entries from declared RAM only.
+- Round RAM inward and reservations outward to 4 KiB pages; merge reservations,
+  reject overlapping RAM banks, and keep MMIO/non-RAM addresses out of Free.
+- Reserve the QEMU DTB/boot-data window and the complete linker-defined shim ELF.
+- Require serial evidence for FDT validation/preservation and the resulting
+  Free/Reserved memory-map entries in QEMU.
+- Keep the entry/FDT/map probe separate from production UEFI dispatch and
+  kernel loading.
 - Preserve the existing x86, AArch64 and RISC-V boot paths.
 
 This is still not an AArch32 production loader. The target builds an isolated
-entry/FDT smoke executable; it is not connected to a production ARM Os backend,
-storage path, memory-map producer or kernel loader. The QEMU fixture uses its
-board-specific DTB placement rather than claiming a universal firmware register
-ABI. Host unit tests exercise the validator and FDT parser without claiming a
+entry/FDT/memory-map smoke executable; its fixed QEMU DTB source address is a
+fixture-specific discovery rule, not a universal firmware register ABI. The
+memory map is held in the shim's own buffer and is not yet emitted by the real
+bootloader's Os backend or passed through KernelArgs. Kernel/initfs storage,
+stack, environment and future page tables are not allocated by this test.
+Host unit tests exercise parsing and map construction without claiming a
 complete ARM boot.
 
 ## 🌈 Proposed follow-up pull requests
@@ -52,34 +65,38 @@ path that calls kstart, not a proven bootloader/firmware entry.
 ### 🌈 FDT discovery, validation and preservation (current PR)
 
 See [FDT discovery, validation and preservation](ARMV7-FDT-DISCOVERY.md) for
-the input contract, supported header version, bounds checks, retained copy and
-QEMU/host-side acceptance criteria.
+the input contract, FDT v17+ validation, bounded section parsing, copied blob
+and extracted physical ranges.
 
 For the current Generic Loader test, the QEMU virt board places its generated
 DTB in the first MiB of RAM beginning at physical address 0x4000_0000. The
 isolated shim validates that board-provided blob and copies exactly totalsize
-bytes into page-aligned private storage. This is deliberately not a generic
-firmware ABI: a production backend must obtain its FDT address and accessible
-bounds from its selected boot protocol.
+bytes into page-aligned private storage. This remains a QEMU-specific input
+rule; a production backend must obtain the FDT address and accessible bounds
+from its selected boot protocol.
 
-Acceptance for this stage: CI proves that the QEMU-generated FDT is validated,
-copied without source/destination overlap and reported with its source and
-retained physical ranges. The parser does not yet turn RAM or reserved-memory
-nodes into OsMemoryEntry records.
+### 🌈 Physical memory map and reservations (current PR)
 
-### 🌈 Physical memory map and reservations
+See [ARMv7 physical memory map and reservations](ARMV7-MEMORY-MAP.md) for the
+record layout, page rules, supported reservation sources, host tests and QEMU
+serial evidence.
 
-Translate the platform memory description into the shared OsMemoryEntry array.
+The no-allocation builder consumes RAM ranges from root FDT memory nodes and
+reservations from both the FDT reservation map and /reserved-memory child
+nodes. It then adds the QEMU first-MiB DTB/boot-data window and the complete
+linker-defined shim image as platform reservations.
 
-- Parse usable RAM and reserved-memory ranges from the FDT.
-- Reserve the loader, kernel destination, stack, environment, FDT, initfs,
-  memory-map storage and page tables.
-- Keep MMIO and firmware-reserved regions out of Free memory.
-- Define and test the meaning of Free, Reclaim and Reserved for this path.
-- Check overflow, alignment, overlap and memory-map capacity.
+Acceptance for this stage: QEMU builds a sorted, non-overlapping map using
+only declared RAM. Its serial output reports one Reserved interval covering
+the DTB window and shim image and a separate Free interval covering the
+remaining RAM. Host tests cover page rounding, reservation subtraction,
+merging, overlapping RAM rejection, MMIO exclusion, range overflow and
+capacity failures.
 
-Acceptance: every range handed to the kernel is represented consistently,
-and no loader-owned or device range is advertised as free RAM.
+This output is still private to the standalone shim. It is not the production
+OsMemoryEntry array and is not yet wired to KernelArgs. The production loader
+integration must include every real loader-owned allocation, preserve the FDT
+copy through handoff and supply the resulting table through areas_base/areas_size.
 
 ### 🌈 Storage and RedoxFS access
 
@@ -160,8 +177,8 @@ marker. A standalone binary printing to serial is not sufficient evidence.
 
 The intended dependency chain is:
 
-1. Shared ABI, preflight validation, isolated AArch32 entry shim and QEMU FDT validation/preservation (current PR).
-2. Physical memory map and reservations.
+1. Shared ABI, preflight validation, isolated AArch32 entry shim, QEMU FDT validation/preservation and smoke memory-map construction (current PR).
+2. Production memory-map integration with the real loader's OsMemoryEntry array and KernelArgs.
 3. Storage and RedoxFS access.
 4. ELF32 kernel and initfs loading.
 5. ARMv7 LPAE page tables.
