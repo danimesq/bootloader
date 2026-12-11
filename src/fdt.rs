@@ -38,6 +38,16 @@ pub(crate) enum FdtError {
     UnalignedDestination,
     DestinationOutOfRange,
     OverlappingRegions,
+    UnsupportedCellCount,
+    InvalidCellProperty,
+    InvalidRegLength,
+    InvalidPhysicalRange,
+    TooManyMemoryRanges,
+    TooManyReservedRanges,
+    MissingMemoryNodes,
+    MissingMemoryReg,
+    UnsupportedDynamicReservation,
+    InvalidReservedMemoryRanges,
 }
 
 impl FdtError {
@@ -62,6 +72,16 @@ impl FdtError {
             Self::UnalignedDestination => "unaligned-destination",
             Self::DestinationOutOfRange => "destination-out-of-range",
             Self::OverlappingRegions => "overlapping-regions",
+            Self::UnsupportedCellCount => "unsupported-cell-count",
+            Self::InvalidCellProperty => "invalid-cell-property",
+            Self::InvalidRegLength => "invalid-reg-length",
+            Self::InvalidPhysicalRange => "invalid-physical-range",
+            Self::TooManyMemoryRanges => "too-many-memory-ranges",
+            Self::TooManyReservedRanges => "too-many-reserved-ranges",
+            Self::MissingMemoryNodes => "missing-memory-nodes",
+            Self::MissingMemoryReg => "missing-memory-reg",
+            Self::UnsupportedDynamicReservation => "unsupported-dynamic-reservation",
+            Self::InvalidReservedMemoryRanges => "invalid-reserved-memory-ranges",
         }
     }
 }
@@ -83,11 +103,87 @@ pub(crate) struct PreservedFdt {
     pub(crate) version: u32,
 }
 
+
+/// A physical address/size pair extracted from a device tree.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct PhysicalRange {
+    pub(crate) base: u64,
+    pub(crate) size: u64,
+}
+
+impl PhysicalRange {
+    pub(crate) const EMPTY: Self = Self { base: 0, size: 0 };
+}
+
+/// Fixed-capacity physical memory description extracted from an FDT.
+pub(crate) struct FdtMemoryDescription {
+    ram: [PhysicalRange; 32],
+    ram_len: usize,
+    reserved: [PhysicalRange; 64],
+    reserved_len: usize,
+}
+
+impl FdtMemoryDescription {
+    const fn new() -> Self {
+        Self {
+            ram: [PhysicalRange::EMPTY; 32],
+            ram_len: 0,
+            reserved: [PhysicalRange::EMPTY; 64],
+            reserved_len: 0,
+        }
+    }
+
+    pub(crate) fn ram(&self) -> &[PhysicalRange] {
+        &self.ram[..self.ram_len]
+    }
+
+    pub(crate) fn reserved(&self) -> &[PhysicalRange] {
+        &self.reserved[..self.reserved_len]
+    }
+
+    fn add_ram(&mut self, range: PhysicalRange) -> Result<(), FdtError> {
+        validate_physical_range(range)?;
+        let slot = self
+            .ram
+            .get_mut(self.ram_len)
+            .ok_or(FdtError::TooManyMemoryRanges)?;
+        *slot = range;
+        self.ram_len += 1;
+        Ok(())
+    }
+
+    fn add_reserved(&mut self, range: PhysicalRange) -> Result<(), FdtError> {
+        validate_physical_range(range)?;
+        let slot = self
+            .reserved
+            .get_mut(self.reserved_len)
+            .ok_or(FdtError::TooManyReservedRanges)?;
+        *slot = range;
+        self.reserved_len += 1;
+        Ok(())
+    }
+}
+
+fn validate_physical_range(range: PhysicalRange) -> Result<(), FdtError> {
+    if range.size == 0
+        || range
+            .base
+            .checked_add(range.size)
+            .is_none_or(|end| end > PHYSICAL_ADDRESS_LIMIT)
+    {
+        return Err(FdtError::InvalidPhysicalRange);
+    }
+    Ok(())
+}
+
 /// A borrowed FDT whose header and all three data blocks have been validated.
 pub(crate) struct ValidatedFdt<'a> {
     bytes: &'a [u8],
     source_base: u64,
     info: FdtInfo,
+    struct_range: Range<usize>,
+    strings_range: Range<usize>,
+    reservations_range: Range<usize>,
 }
 
 impl<'a> ValidatedFdt<'a> {
@@ -170,11 +266,218 @@ impl<'a> ValidatedFdt<'a> {
                 version,
                 last_compatible_version,
             },
+            struct_range,
+            strings_range,
+            reservations_range,
         })
     }
 
     pub(crate) const fn info(&self) -> FdtInfo {
         self.info
+    }
+
+    /// Extract RAM and static reservations without allocating.
+    ///
+    /// Memory ranges come from root-level memory nodes. Reservations are
+    /// collected from both the FDT reservation map and /reserved-memory
+    /// children that provide concrete reg ranges. Dynamic size-only
+    /// reservations are rejected because they need an allocator decision.
+    pub(crate) fn memory_description(&self) -> Result<FdtMemoryDescription, FdtError> {
+        let mut description = FdtMemoryDescription::new();
+        self.parse_reservation_map(&mut description)?;
+        self.parse_memory_nodes(&mut description)?;
+
+        if description.ram_len == 0 {
+            return Err(FdtError::MissingMemoryNodes);
+        }
+
+        Ok(description)
+    }
+
+    fn parse_reservation_map(
+        &self,
+        description: &mut FdtMemoryDescription,
+    ) -> Result<(), FdtError> {
+        let reservations = &self.bytes[self.reservations_range.clone()];
+        let mut cursor = 0usize;
+
+        while cursor < reservations.len() {
+            let address = read_u64(reservations, cursor)?;
+            let size = read_u64(reservations, cursor + 8)?;
+            cursor += 16;
+
+            if address == 0 && size == 0 {
+                return Ok(());
+            }
+
+            description.add_reserved(PhysicalRange { base: address, size })?;
+        }
+
+        Err(FdtError::MissingReservationTerminator)
+    }
+
+    fn parse_memory_nodes(
+        &self,
+        description: &mut FdtMemoryDescription,
+    ) -> Result<(), FdtError> {
+        let structure = &self.bytes[self.struct_range.clone()];
+        let strings = &self.bytes[self.strings_range.clone()];
+        let mut stack = [NodeFrame::EMPTY; 32];
+        let mut depth = 0usize;
+        let mut cursor = 0usize;
+
+        while cursor < structure.len() {
+            let token = read_u32(structure, cursor)
+                .map_err(|_| FdtError::MalformedStructure)?;
+            cursor += 4;
+
+            match token {
+                FDT_BEGIN_NODE => {
+                    if depth >= stack.len() {
+                        return Err(FdtError::MalformedStructure);
+                    }
+
+                    let name_start = cursor;
+                    let name_end = structure
+                        .get(name_start..)
+                        .and_then(|remaining| remaining.iter().position(|byte| *byte == 0))
+                        .and_then(|length| name_start.checked_add(length))
+                        .ok_or(FdtError::MalformedStructure)?;
+                    let name = &structure[name_start..name_end];
+                    cursor = align_to_4(
+                        name_end
+                            .checked_add(1)
+                            .ok_or(FdtError::MalformedStructure)?,
+                    )?;
+
+                    let (parent_address_cells, parent_size_cells, parent_is_reserved_root) =
+                        if depth == 0 {
+                            (2, 1, false)
+                        } else {
+                            let parent = stack[depth - 1];
+                            (
+                                parent.address_cells,
+                                parent.size_cells,
+                                parent.is_reserved_root,
+                            )
+                        };
+
+                    stack[depth] = NodeFrame {
+                        name,
+                        address_cells: parent_address_cells,
+                        size_cells: parent_size_cells,
+                        parent_address_cells,
+                        parent_size_cells,
+                        is_root: depth == 0,
+                        is_reserved_root: depth == 1 && name == b"reserved-memory",
+                        is_reserved_child: depth == 2 && parent_is_reserved_root,
+                        is_memory_name: depth == 1
+                            && (name == b"memory" || name.starts_with(b"memory@")),
+                        device_type_memory: false,
+                        enabled: true,
+                        reg: None,
+                        has_dynamic_size: false,
+                        has_ranges: false,
+                        nonempty_ranges: false,
+                    };
+                    depth += 1;
+                }
+                FDT_END_NODE => {
+                    if depth == 0 {
+                        return Err(FdtError::MalformedStructure);
+                    }
+                    depth -= 1;
+                    let node = stack[depth];
+
+                    if node.is_reserved_root && node.nonempty_ranges {
+                        return Err(FdtError::InvalidReservedMemoryRanges);
+                    }
+
+                    if node.enabled && (node.is_memory_name || node.device_type_memory) {
+                        let reg = node.reg.ok_or(FdtError::MissingMemoryReg)?;
+                        append_reg_ranges(
+                            reg,
+                            node.parent_address_cells,
+                            node.parent_size_cells,
+                            description,
+                            true,
+                        )?;
+                    } else if node.enabled && node.is_reserved_child {
+                        if let Some(reg) = node.reg {
+                            append_reg_ranges(
+                                reg,
+                                node.parent_address_cells,
+                                node.parent_size_cells,
+                                description,
+                                false,
+                            )?;
+                        } else if node.has_dynamic_size {
+                            return Err(FdtError::UnsupportedDynamicReservation);
+                        }
+                    }
+                }
+                FDT_PROP => {
+                    if depth == 0 {
+                        return Err(FdtError::MalformedStructure);
+                    }
+
+                    let property_size = read_u32(structure, cursor)
+                        .map_err(|_| FdtError::MalformedStructure)? as usize;
+                    let name_offset = read_u32(structure, cursor + 4)
+                        .map_err(|_| FdtError::MalformedStructure)? as usize;
+                    cursor = cursor.checked_add(8).ok_or(FdtError::MalformedStructure)?;
+
+                    let property_name = strings
+                        .get(name_offset..)
+                        .and_then(|remaining| {
+                            remaining
+                                .iter()
+                                .position(|byte| *byte == 0)
+                                .map(|length| &remaining[..length])
+                        })
+                        .ok_or(FdtError::InvalidPropertyName)?;
+
+                    let value_end = cursor
+                        .checked_add(property_size)
+                        .ok_or(FdtError::MalformedStructure)?;
+                    let value = structure
+                        .get(cursor..value_end)
+                        .ok_or(FdtError::MalformedStructure)?;
+                    cursor = align_to_4(value_end)?;
+                    if cursor > structure.len() {
+                        return Err(FdtError::MalformedStructure);
+                    }
+
+                    let node = &mut stack[depth - 1];
+                    match property_name {
+                        b"#address-cells" => {
+                            node.address_cells = parse_cell_count(value)?;
+                        }
+                        b"#size-cells" => {
+                            node.size_cells = parse_cell_count(value)?;
+                        }
+                        b"device_type" => {
+                            node.device_type_memory = value == b"memory\0";
+                        }
+                        b"reg" => node.reg = Some(value),
+                        b"size" => node.has_dynamic_size = true,
+                        b"ranges" => {
+                            node.has_ranges = true;
+                            node.nonempty_ranges = !value.is_empty();
+                        }
+                        b"status" => {
+                            node.enabled = value == b"okay\0" || value == b"ok\0";
+                        }
+                        _ => {}
+                    }
+                }
+                FDT_NOP => {}
+                FDT_END => return Ok(()),
+                _ => return Err(FdtError::MalformedStructure),
+            }
+        }
+
+        Err(FdtError::MalformedStructure)
     }
 
     /// Copy the whole validated blob into separate, suitably aligned storage.
@@ -221,6 +524,100 @@ impl<'a> ValidatedFdt<'a> {
             version: self.info.version,
         })
     }
+}
+
+#[derive(Clone, Copy)]
+struct NodeFrame<'a> {
+    name: &'a [u8],
+    address_cells: u32,
+    size_cells: u32,
+    parent_address_cells: u32,
+    parent_size_cells: u32,
+    is_root: bool,
+    is_reserved_root: bool,
+    is_reserved_child: bool,
+    is_memory_name: bool,
+    device_type_memory: bool,
+    enabled: bool,
+    reg: Option<&'a [u8]>,
+    has_dynamic_size: bool,
+    has_ranges: bool,
+    nonempty_ranges: bool,
+}
+
+impl NodeFrame<'_> {
+    const EMPTY: Self = Self {
+        name: &[],
+        address_cells: 2,
+        size_cells: 1,
+        parent_address_cells: 2,
+        parent_size_cells: 1,
+        is_root: false,
+        is_reserved_root: false,
+        is_reserved_child: false,
+        is_memory_name: false,
+        device_type_memory: false,
+        enabled: true,
+        reg: None,
+        has_dynamic_size: false,
+        has_ranges: false,
+        nonempty_ranges: false,
+    };
+}
+
+fn parse_cell_count(bytes: &[u8]) -> Result<u32, FdtError> {
+    if bytes.len() != 4 {
+        return Err(FdtError::InvalidCellProperty);
+    }
+    let count = read_u32(bytes, 0)?;
+    if !(1..=2).contains(&count) {
+        return Err(FdtError::UnsupportedCellCount);
+    }
+    Ok(count)
+}
+
+fn read_cells(bytes: &[u8], cell_count: u32) -> Result<u64, FdtError> {
+    match cell_count {
+        1 => Ok(u64::from(read_u32(bytes, 0)?)),
+        2 => {
+            let high = u64::from(read_u32(bytes, 0)?);
+            let low = u64::from(read_u32(bytes, 4)?);
+            Ok((high << 32) | low)
+        }
+        _ => Err(FdtError::UnsupportedCellCount),
+    }
+}
+
+fn append_reg_ranges(
+    reg: &[u8],
+    address_cells: u32,
+    size_cells: u32,
+    description: &mut FdtMemoryDescription,
+    is_ram: bool,
+) -> Result<(), FdtError> {
+    if !(1..=2).contains(&address_cells) || !(1..=2).contains(&size_cells) {
+        return Err(FdtError::UnsupportedCellCount);
+    }
+
+    let tuple_size = (address_cells as usize + size_cells as usize) * 4;
+    if reg.is_empty() || reg.len() % tuple_size != 0 {
+        return Err(FdtError::InvalidRegLength);
+    }
+
+    for tuple in reg.chunks_exact(tuple_size) {
+        let address_size = address_cells as usize * 4;
+        let base = read_cells(&tuple[..address_size], address_cells)?;
+        let size = read_cells(&tuple[address_size..], size_cells)?;
+        let range = PhysicalRange { base, size };
+
+        if is_ram {
+            description.add_ram(range)?;
+        } else {
+            description.add_reserved(range)?;
+        }
+    }
+
+    Ok(())
 }
 
 fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, FdtError> {
