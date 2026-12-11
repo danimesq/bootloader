@@ -51,6 +51,22 @@ qemu-smoke: $(ENTRY_SHIM)
 		echo "ERROR: preserved FDT physical range was not reported on the serial port" >&2; \
 		exit 1; \
 	fi; \
+	if ! grep -Fq "ARMV7: MEMORY MAP BUILT" "$(ENTRY_SHIM_LOG)"; then \
+		echo "ERROR: ARMv7 physical memory map was not built" >&2; \
+		exit 1; \
+	fi; \
+	if ! grep -Fq "ARMV7: MEMORY ENTRIES=" "$(ENTRY_SHIM_LOG)"; then \
+		echo "ERROR: ARMv7 memory-map totals were not reported" >&2; \
+		exit 1; \
+	fi; \
+	if ! grep -Fq "KIND=FREE" "$(ENTRY_SHIM_LOG)"; then \
+		echo "ERROR: ARMv7 memory map contains no free RAM range" >&2; \
+		exit 1; \
+	fi; \
+	if ! grep -Fq "KIND=RESERVED" "$(ENTRY_SHIM_LOG)"; then \
+		echo "ERROR: ARMv7 memory map contains no reserved RAM range" >&2; \
+		exit 1; \
+	fi; \
 	if [ "$$status" -ne 0 ] && [ "$$status" -ne 124 ]; then \
 		echo "ERROR: QEMU exited unexpectedly with status $$status" >&2; \
 		exit "$$status"; \
