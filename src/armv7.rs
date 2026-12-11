@@ -6,8 +6,7 @@
 
 use core::{
     mem::{align_of, size_of},
-    ptr,
-    slice,
+    ptr, slice,
 };
 
 use crate::{
@@ -71,7 +70,12 @@ fn validate_region(
 
 /// Validate the physical ranges consumed by the ARMv7 entry path.
 pub(crate) fn validate_kernel_args(args: &KernelArgs) -> Result<(), HandoffValidationError> {
-    validate_region("kernel image", args.kernel_base, args.kernel_size, PAGE_SIZE)?;
+    validate_region(
+        "kernel image",
+        args.kernel_base,
+        args.kernel_size,
+        PAGE_SIZE,
+    )?;
     validate_region("boot stack", args.stack_base, args.stack_size, PAGE_SIZE)?;
     validate_region("environment", args.env_base, args.env_size, PAGE_SIZE)?;
     validate_region("device tree", args.hwdesc_base, args.hwdesc_size, PAGE_SIZE)?;
@@ -103,7 +107,6 @@ fn align_up(value: u64) -> Option<u64> {
     value.checked_add(PAGE_MASK).map(align_down)
 }
 
-
 fn add_mapping(
     mappings: &mut [Mapping; MAX_MAPPINGS],
     count: &mut usize,
@@ -131,8 +134,8 @@ fn add_mapping(
     let mut exact_duplicate = false;
     for existing in &mappings[..*count] {
         let existing_virtual_end = existing.virtual_base + existing.size;
-        let overlaps = mapping.virtual_base < existing_virtual_end
-            && existing.virtual_base < virtual_end;
+        let overlaps =
+            mapping.virtual_base < existing_virtual_end && existing.virtual_base < virtual_end;
         let exact = existing.virtual_base == mapping.virtual_base
             && existing.physical_base == mapping.physical_base
             && existing.size == mapping.size
@@ -326,9 +329,8 @@ unsafe fn paging_create_inner(
         return Err("kernel ELF length is invalid");
     }
 
-    let kernel_elf = unsafe {
-        slice::from_raw_parts(kernel_elf_base as *const u8, kernel_elf_size as usize)
-    };
+    let kernel_elf =
+        unsafe { slice::from_raw_parts(kernel_elf_base as *const u8, kernel_elf_size as usize) };
     let image = Elf32Image::new(kernel_elf).map_err(|_| "kernel ELF32/ARM validation failed")?;
     let entry = image.entry() as u64;
 
@@ -460,11 +462,7 @@ unsafe fn paging_create_inner(
         )?;
     }
 
-    push_virtio_aperture(
-        &mut mappings,
-        &mut mapping_count,
-        description.virtio_mmio(),
-    )?;
+    push_virtio_aperture(&mut mappings, &mut mapping_count, description.virtio_mmio())?;
     push_mmio_mapping(
         &mut mappings,
         &mut mapping_count,
@@ -517,12 +515,9 @@ unsafe fn paging_create_inner(
         reservation_count += 1;
     }
 
-    let map_summary = crate::install_armv7_memory_map(
-        fdt_bytes,
-        fdt_base,
-        &reservations[..reservation_count],
-    )
-    .map_err(|_| "could not install the final production AREAS memory map")?;
+    let map_summary =
+        crate::install_armv7_memory_map(fdt_bytes, fdt_base, &reservations[..reservation_count])
+            .map_err(|_| "could not install the final production AREAS memory map")?;
 
     unsafe {
         KERNEL_PHYSICAL_BASE = kernel_physical_base;
@@ -575,10 +570,18 @@ mod tests {
     fn coalesces_adjacent_mappings_with_matching_attributes() {
         let mut mappings = [mapping(0, 0, 0); 4];
         let mut count = 0;
-        add_mapping(&mut mappings, &mut count, mapping(0xC000_0000, 0x4000_0000, 0x1000))
-            .unwrap();
-        add_mapping(&mut mappings, &mut count, mapping(0xC000_1000, 0x4000_1000, 0x1000))
-            .unwrap();
+        add_mapping(
+            &mut mappings,
+            &mut count,
+            mapping(0xC000_0000, 0x4000_0000, 0x1000),
+        )
+        .unwrap();
+        add_mapping(
+            &mut mappings,
+            &mut count,
+            mapping(0xC000_1000, 0x4000_1000, 0x1000),
+        )
+        .unwrap();
 
         assert_eq!(count, 1);
         assert_eq!(mappings[0].size, 0x2000);
@@ -588,14 +591,20 @@ mod tests {
     fn rejects_virtual_alias_overlaps_with_different_physical_targets() {
         let mut mappings = [mapping(0, 0, 0); 4];
         let mut count = 0;
-        add_mapping(&mut mappings, &mut count, mapping(0xC000_0000, 0x4000_0000, 0x2000))
-            .unwrap();
-        assert!(add_mapping(
+        add_mapping(
             &mut mappings,
             &mut count,
-            mapping(0xC000_1000, 0x5000_1000, 0x1000)
+            mapping(0xC000_0000, 0x4000_0000, 0x2000),
         )
-        .is_err());
+        .unwrap();
+        assert!(
+            add_mapping(
+                &mut mappings,
+                &mut count,
+                mapping(0xC000_1000, 0x5000_1000, 0x1000)
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -606,8 +615,6 @@ mod tests {
             base: 0x8000_0000,
             size: 0x1000,
         }];
-        assert!(
-            push_direct_ram_mappings(&mut mappings, &mut count, &ram).is_err()
-        );
+        assert!(push_direct_ram_mappings(&mut mappings, &mut count, &ram).is_err());
     }
 }

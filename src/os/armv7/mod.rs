@@ -12,13 +12,11 @@ use core::{
 };
 
 use redoxfs::Disk;
-use syscall::{Error, EIO};
+use syscall::{EIO, Error};
 
 use crate::{
     armv7_memory::{self, MemoryEntry, MemoryKind},
-    armv7_virtio::{
-        probe_block_device, RedoxFsVirtioDisk, VirtioMmioBlock, VirtioQueueMemory,
-    },
+    armv7_virtio::{RedoxFsVirtioDisk, VirtioMmioBlock, VirtioQueueMemory, probe_block_device},
     fdt::{FdtError, PhysicalRange, ValidatedFdt},
     logger::LOGGER,
     os::{Os, OsHwDesc, OsKey, OsVideoMode},
@@ -167,7 +165,9 @@ unsafe extern "C" {
 fn image_range() -> Result<PhysicalRange, &'static str> {
     let start = unsafe { ptr::addr_of!(__image_start) as u64 };
     let end = unsafe { ptr::addr_of!(__image_end) as u64 };
-    let size = end.checked_sub(start).filter(|size| *size > 0)
+    let size = end
+        .checked_sub(start)
+        .filter(|size| *size > 0)
         .ok_or("invalid linker image range")?;
     Ok(PhysicalRange { base: start, size })
 }
@@ -190,12 +190,10 @@ fn read_fdt_size(source_base: u64) -> Result<usize, &'static str> {
 fn copy_fdt(source_base: u64) -> Result<(u64, usize), &'static str> {
     let size = read_fdt_size(source_base)?;
     let source = unsafe { core::slice::from_raw_parts(source_base as *const u8, size) };
-    let validated =
-        ValidatedFdt::new(source, source_base).map_err(FdtError::as_str)?;
+    let validated = ValidatedFdt::new(source, source_base).map_err(FdtError::as_str)?;
 
     let destination_pointer = unsafe { ptr::addr_of_mut!(FDT_COPY.0).cast::<u8>() };
-    let destination =
-        unsafe { core::slice::from_raw_parts_mut(destination_pointer, FDT_CAPACITY) };
+    let destination = unsafe { core::slice::from_raw_parts_mut(destination_pointer, FDT_CAPACITY) };
     let destination_base = destination_pointer as u64;
     let preserved = validated
         .preserve_into(destination_base, destination)
@@ -233,20 +231,19 @@ fn choose_heap(
 
     let map_pointer = unsafe { ptr::addr_of_mut!(PREBOOT_MEMORY_MAP).cast::<MemoryEntry>() };
     let map = unsafe { core::slice::from_raw_parts_mut(map_pointer, MEMORY_MAP_CAPACITY) };
-    let summary = armv7_memory::build_from_fdt(
-        fdt_bytes,
-        fdt_base,
-        &reservations[..reservation_count],
-        map,
-    )
-    .map_err(|_| "could not build the initial FDT memory map")?;
+    let summary =
+        armv7_memory::build_from_fdt(fdt_bytes, fdt_base, &reservations[..reservation_count], map)
+            .map_err(|_| "could not build the initial FDT memory map")?;
 
     let mut largest = None;
     for entry in &map[..summary.entries] {
         if entry.kind != MemoryKind::Free {
             continue;
         }
-        let end = entry.base.checked_add(entry.size).ok_or("free RAM range overflow")?;
+        let end = entry
+            .base
+            .checked_add(entry.size)
+            .ok_or("free RAM range overflow")?;
         if end > KERNEL_DIRECT_MAP_LIMIT {
             continue;
         }
@@ -324,15 +321,28 @@ impl OsArmv7 {
 
         let image = image_range()?;
         let fdt_bytes = unsafe { core::slice::from_raw_parts(fdt_base as *const u8, fdt_size) };
-        choose_heap(fdt_bytes, fdt_base, qemu_fallback, image, fdt_source_region())?;
+        choose_heap(
+            fdt_bytes,
+            fdt_base,
+            qemu_fallback,
+            image,
+            fdt_source_region(),
+        )?;
 
         let validated = ValidatedFdt::new(fdt_bytes, fdt_base).map_err(FdtError::as_str)?;
         let description = validated.memory_description().map_err(FdtError::as_str)?;
         let virtio_mmio = unsafe { probe_block_device(description.virtio_mmio()) }
             .ok_or("FDT contains no accessible VirtIO-MMIO block device")?;
 
-        println!("ARMV7: FDT PRESERVED AT {:#010X}, {} BYTES", fdt_base, fdt_size);
-        println!("ARMV7: HEAP {:#010X}..{:#010X}", heap_bounds().0, heap_bounds().1);
+        println!(
+            "ARMV7: FDT PRESERVED AT {:#010X}, {} BYTES",
+            fdt_base, fdt_size
+        );
+        println!(
+            "ARMV7: HEAP {:#010X}..{:#010X}",
+            heap_bounds().0,
+            heap_bounds().1
+        );
         println!(
             "ARMV7: VIRTIO-MMIO {:#010X} SIZE {:#X}",
             virtio_mmio.base, virtio_mmio.size
@@ -384,11 +394,7 @@ impl Os for OsArmv7 {
         let queue_pointer = unsafe { ptr::addr_of_mut!(VIRTIO_QUEUE) };
         let queue = unsafe { &mut *queue_pointer };
         let device = unsafe {
-            VirtioMmioBlock::attach(
-                self.virtio_mmio.base as usize,
-                queue,
-                queue_pointer as u64,
-            )
+            VirtioMmioBlock::attach(self.virtio_mmio.base as usize, queue, queue_pointer as u64)
         }
         .map_err(|_| Error::new(EIO))?;
         let disk = RedoxFsVirtioDisk::new(device, identity_dma_buffer);

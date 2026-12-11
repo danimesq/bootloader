@@ -1,5 +1,8 @@
 #![no_std]
-#![cfg_attr(any(target_arch = "arm", target_arch = "riscv64", target_os = "uefi"), no_main)]
+#![cfg_attr(
+    any(target_arch = "arm", target_arch = "riscv64", target_os = "uefi"),
+    no_main
+)]
 
 extern crate alloc;
 
@@ -59,12 +62,13 @@ pub extern "C" fn armv7_production_rust_entry(fdt_argument: u32) -> ! {
 const KIBI: usize = 1024;
 const MIBI: usize = KIBI * KIBI;
 
-//TODO: allocate this in a more reasonable manner
-static mut AREAS: [OsMemoryEntry; 1024] = [OsMemoryEntry {
+// TODO: allocate this in a more reasonable manner.
+const AREAS_CAPACITY: usize = 1024;
+static mut AREAS: [OsMemoryEntry; AREAS_CAPACITY] = [OsMemoryEntry {
     base: 0,
     size: 0,
     kind: OsMemoryKind::Null,
-}; 1024];
+}; AREAS_CAPACITY];
 static mut AREAS_LEN: usize = 0;
 
 pub fn area_add(area: OsMemoryEntry) {
@@ -117,7 +121,7 @@ pub(crate) fn install_armv7_memory_map(
     areas_clear();
 
     let areas_pointer = unsafe { ptr::addr_of_mut!(AREAS).cast::<OsMemoryEntry>() };
-    let areas = unsafe { slice::from_raw_parts_mut(areas_pointer, 1024) };
+    let areas = unsafe { slice::from_raw_parts_mut(areas_pointer, AREAS_CAPACITY) };
     let summary = match armv7_memory::build_from_fdt(
         fdt_bytes,
         fdt_physical_base,
@@ -785,7 +789,7 @@ fn main(os: &impl Os) -> (usize, u64, KernelArgs) {
         env_size: env_size as u64,
         hwdesc_base,
         hwdesc_size,
-        areas_base: unsafe { AREAS.as_ptr() as u64 },
+        areas_base: ptr::addr_of!(AREAS).cast::<OsMemoryEntry>() as u64,
         areas_size: {
             #[cfg(target_arch = "arm")]
             {
@@ -793,7 +797,7 @@ fn main(os: &impl Os) -> (usize, u64, KernelArgs) {
             }
             #[cfg(not(target_arch = "arm"))]
             {
-                unsafe { (AREAS.len() * mem::size_of::<OsMemoryEntry>()) as u64 }
+                (AREAS_CAPACITY * mem::size_of::<OsMemoryEntry>()) as u64
             }
         },
         bootstrap_base,
