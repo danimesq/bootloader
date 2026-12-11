@@ -5,7 +5,7 @@
 //! never enter the output map.
 
 use crate::fdt::{FdtError, PhysicalRange, ValidatedFdt};
-use crate::os::{OsMemoryEntry as MemoryEntry, OsMemoryKind as MemoryKind};
+pub(crate) use crate::memory_abi::{OsMemoryEntry as MemoryEntry, OsMemoryKind as MemoryKind};
 
 const PAGE_SIZE: u64 = 4096;
 const PAGE_MASK: u64 = PAGE_SIZE - 1;

@@ -23,6 +23,8 @@ use redoxfs::{Disk, Node, TreeData};
 use self::arch::{paging_create, paging_framebuffer};
 use self::os::{Os, OsHwDesc, OsKey, OsMemoryEntry, OsMemoryKind, OsVideoMode};
 
+mod memory_abi;
+
 #[macro_use]
 mod os;
 
