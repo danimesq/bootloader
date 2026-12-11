@@ -4,16 +4,14 @@
 //! outward to pages and subtracted from RAM. MMIO and other non-RAM addresses
 //! never enter the output map.
 
-use crate::fdt::PhysicalRange;
+use crate::fdt::{FdtError, PhysicalRange, ValidatedFdt};
+use crate::os::{OsMemoryEntry as MemoryEntry, OsMemoryKind as MemoryKind};
 
 const PAGE_SIZE: u64 = 4096;
 const PAGE_MASK: u64 = PAGE_SIZE - 1;
 const PHYSICAL_ADDRESS_LIMIT: u64 = 1u64 << 40;
 const MAX_WORK_RANGES: usize = 128;
 
-// Write the exact shared ABI records consumed by KernelArgs. The layout,
-// alignment and discriminants are asserted centrally in src/os/mod.rs.
-use crate::os::{OsMemoryEntry as MemoryEntry, OsMemoryKind as MemoryKind};
 
 /// Errors that prevent producing a safe, non-overlapping physical memory map.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,6 +43,48 @@ pub(crate) struct MemoryMapSummary {
     pub(crate) reserved_entries: usize,
     pub(crate) free_bytes: u64,
     pub(crate) reserved_bytes: u64,
+}
+
+/// FDT validation or physical memory-map construction failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FdtMemoryMapError {
+    Fdt(FdtError),
+    MemoryMap(MemoryMapError),
+}
+
+impl FdtMemoryMapError {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fdt(error) => error.as_str(),
+            Self::MemoryMap(error) => error.as_str(),
+        }
+    }
+}
+
+/// Validate an FDT, extract its RAM/reservations, and emit the shared kernel ABI.
+///
+/// This is the common FDT-to-OsMemoryEntry pipeline for both the isolated
+/// QEMU probe and the future production ARMv7 loader. Platform reservations
+/// must include every loader-owned region that is not already described by
+/// the FDT (image, retained FDT copy, allocations, stack and page tables).
+pub(crate) fn build_from_fdt(
+    bytes: &[u8],
+    source_base: u64,
+    platform_reservations: &[PhysicalRange],
+    output: &mut [MemoryEntry],
+) -> Result<MemoryMapSummary, FdtMemoryMapError> {
+    let fdt = ValidatedFdt::new(bytes, source_base).map_err(FdtMemoryMapError::Fdt)?;
+    let description = fdt
+        .memory_description()
+        .map_err(FdtMemoryMapError::Fdt)?;
+
+    build(
+        description.ram(),
+        description.reserved(),
+        platform_reservations,
+        output,
+    )
+    .map_err(FdtMemoryMapError::MemoryMap)
 }
 
 /// Build sorted, non-overlapping Free and Reserved entries.
