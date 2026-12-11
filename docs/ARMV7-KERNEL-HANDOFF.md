@@ -91,14 +91,23 @@ claim that every ARMv7 CPU implements the full range. The future LPAE PR must
 check the actual CPU-supported physical-address width and may enforce a
 stricter limit.
 
-This preflight does not validate overlap between independent ranges, inspect
-individual memory-map entries, build translation tables, or prove that the
-ranges remain mapped during the final transition. Those responsibilities are
-intentionally left to the later memory-map, LPAE and handoff changes.
+This preflight does not validate overlap between the six KernelArgs ranges,
+inspect each entry in the production memory map, build translation tables,
+or prove that the ranges remain mapped during the final transition. The
+isolated QEMU smoke now has a separate parser/builder that extracts FDT RAM
+and reservations and emits a sorted, page-normalized 24-byte Free/Reserved
+map. That proves the FDT-to-map algorithm against the QEMU fixture, but it is
+not yet the production OsMemoryEntry array. Production integration must
+reserve every real loader-owned allocation and pass the finished table through
+areas_base/areas_size. LPAE mappings and the final handoff remain later stages.
 
 ## 🌈 Current implementation boundary
 
 The generic bootloader already loads the kernel/initfs and constructs
-`KernelArgs`, but its current architecture dispatch has no AArch32 backend.
-This PR establishes the exact ABI, a testable producer-side preflight and the
-staged implementation roadmap; it does not claim a working AArch32 boot.
+`KernelArgs`, but its current architecture dispatch has no production
+AArch32 backend. This PR establishes the exact ABI and preflight, and proves
+an isolated AArch32 entry/FDT/memory-map path on QEMU. The smoke map reserves
+the QEMU DTB window and its own complete ELF image, but does not yet represent
+a real kernel, initfs, stack, environment or page-table allocation because
+those objects have not been loaded/allocated by an AArch32 production loader.
+It does not claim a working AArch32 Redox boot.
