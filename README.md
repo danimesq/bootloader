@@ -28,6 +28,8 @@ The `<triplet>` is one of:
 
 See [mk directory](./mk) for more information of how the build is working.
 
+**ARMv7-A status:** not yet a supported boot target in this repository. The existing `asm/arm/start.s` is only a legacy entry stub; it does not provide the LPAE setup, platform I/O, ELF loading, or `KernelArgs` hand-off required by the current ARMv7 kernel. See [the ARMv7 bootloader integration contract](./docs/ARMV7-BOOTLOADER-INTEGRATION.md).
+
 ## Entry points
 
 Please read [Boot Process](https://doc.redox-os.org/book/boot-process.html) in the Redox OS Book for an introductory guide.
