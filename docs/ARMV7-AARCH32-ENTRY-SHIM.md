@@ -10,10 +10,10 @@ observable serial output. It is a deliberately isolated executable named
 **armv7-entry-shim**; it is not wired into the production bootloader's UEFI
 dispatch or the common Redox kernel-loading path.
 
-The shim proves only that an AArch32 image can be linked, loaded by the selected
-emulator path, enter its own assembly entry, initialize its private stack and
-reach Rust code that emits a serial marker. It does **not** prove that the
-bootloader can discover devices, parse the FDT, read RedoxFS, load the Redox
+The shim proves that an AArch32 image can be linked and entered, establish its
+private stack, validate and preserve the QEMU virt FDT, and construct a
+page-normalized RAM/reservation map from that FDT. It does **not** prove that
+the production bootloader can discover devices, read RedoxFS, load the Redox
 kernel, construct LPAE page tables or transfer control to **kstart**.
 
 The existing **asm/arm/start.s** remains untouched. It is part of the kernel
@@ -35,13 +35,16 @@ startup path and calls **kstart**; it is not reused as a bootloader entry shim.
 
 This is a direct bare-metal Generic Loader launch, not UEFI, EDK2, U-Boot or a
 Linux boot-protocol launch. In this QEMU mode the board places its DTB at the
-start of RAM. This shim intentionally does not parse or consume it; FDT
-discovery and validation remain a separate stage.
+start of RAM. The shim reads the fixture-specific first-MiB window, validates
+the blob, copies its declared totalsize into private page-aligned storage and
+parses its RAM/reservation ranges.
 
-The linker intentionally leaves the first 1 MiB untouched. The UART address
-and baud configuration are test-fixture details for this specific QEMU board.
-Production device discovery must consume the FDT rather than treating this
-constant as a portable ARM address.
+The linker leaves the first MiB untouched and exports the complete image bounds
+through __image_start/__image_end. The memory-map test reserves both the first
+MiB and the entire image. The UART address and baud configuration are also
+test-fixture details for this QEMU board. Production discovery must use the
+selected boot protocol and FDT instead of promoting these constants into a
+portable ARM ABI.
 
 ## 🌈 Build isolation
 
@@ -79,27 +82,42 @@ incoming CPU mode, MMU/cache state, exception masks and register contract.
 
 ## 🌈 Serial evidence and acceptance
 
-The Rust side initializes PL011 UART0 and must emit all four markers:
+The Rust side initializes PL011 UART0 and must emit the entry, FDT and map
+markers:
 
 ~~~text
 ARMV7: ENTRY SHIM ENTERED
 ARMV7: SVC STACK READY
 ARMV7: FDT VALIDATED
 ARMV7: FDT PRESERVED
+ARMV7: MEMORY MAP BUILT
+ARMV7: MEMORY ENTRIES=
+ARMV7: MEMORY RANGE BASE=... SIZE=... KIND=RESERVED
+ARMV7: MEMORY RANGE BASE=... SIZE=... KIND=FREE
 ~~~
 
 The shim reads the QEMU virt DTB from the board-specific source window at
 **0x4000_0000**, validates the FDT header, block bounds, reservation terminator
 and structure tokens, then copies exactly the declared totalsize into its own
-page-aligned static storage. It reports the source address, retained-copy
-address, byte length and FDT version over serial.
+page-aligned static storage. It extracts RAM from root memory nodes and
+reservations from the FDT reservation map and concrete /reserved-memory child
+reg ranges. It then adds the QEMU boot-data window and complete linked shim
+image as platform reservations, and emits a sorted Free/Reserved map.
 
-See [FDT discovery, validation and preservation](ARMV7-FDT-DISCOVERY.md) for
-the parser and preservation contract. The Make target **qemu-smoke** runs QEMU
-under a timeout, captures the serial output in
-**build/armv7-entry-shim.log** and fails unless all four markers are present.
-A timeout after the markers is expected because the smoke image intentionally
-does not return.
+The QEMU smoke test currently reports two intervals for the 128 MiB virt RAM
+profile: a Reserved prefix ending at **0x4021_0000** and Free RAM from
+**0x4021_0000** through **0x4800_0000**. This excludes both the first MiB
+DTB/boot-data window and the shim's complete linked image. Host tests exercise
+page rounding, reservation subtraction, merging, overflow, overlapping RAM
+rejection, MMIO exclusion and map-capacity failures.
+
+See [FDT discovery, validation and preservation](ARMV7-FDT-DISCOVERY.md) and
+[ARMv7 physical memory map and reservations](ARMV7-MEMORY-MAP.md) for the
+parser and builder contracts. The Make target **qemu-smoke** runs QEMU under a
+timeout, captures serial output in **build/armv7-entry-shim.log**, and fails
+unless the entry, stack, FDT and Free/Reserved map evidence appears. A timeout
+after the markers is expected because the smoke image intentionally does not
+return.
 
 Run locally with:
 
@@ -108,8 +126,8 @@ make TARGET=armv7a-none-eabi all
 make TARGET=armv7a-none-eabi qemu-smoke
 ~~~
 
-GitHub Actions has a separate AArch32 job. Its build and runtime checks remain
-distinct from the host-side ABI tests and the x86_64/AArch64 UEFI builds.
+GitHub Actions keeps this AArch32 runtime test separate from the host-side
+parser/map tests and the x86_64/AArch64 UEFI builds.
 
 ## 🌈 Follow-up work
 
@@ -119,7 +137,12 @@ distinct from the host-side ABI tests and the x86_64/AArch64 UEFI builds.
   smoke fixture's PL011 address.
 - Define the real platform/firmware entry contract before connecting a
   production loader backend.
-- Implement memory-map reservations, storage, ELF32 loading, LPAE page tables
-  and the final kernel transition as independently reviewable stages.
+- Connect the proven map builder to the production loader's OsMemoryEntry
+  array and KernelArgs.areas_base/areas_size, accounting for the real kernel,
+  stack, environment, initfs, FDT, page tables and map allocation.
+- Replace the QEMU-only DTB source address with the address/bounds supplied by
+  the selected production boot protocol.
+- Implement storage, ELF32 loading, LPAE page tables and the final kernel
+  transition as independently reviewable stages.
 - Require the real kernel-side **ARMV7: KMAIN ENTERED** marker for end-to-end
   boot acceptance. The shim marker is not a substitute for that gate.
