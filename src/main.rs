@@ -96,6 +96,9 @@ impl<'a> Write for SliceWriter<'a> {
     }
 }
 
+// Keep this field order and representation synchronized with
+// `startup::KernelArgs` in danimesq/kernel. ARMv7's kstart receives a pointer
+// to this structure in r0; the DTB itself is carried by hwdesc_base/hwdesc_size.
 #[allow(dead_code)]
 #[derive(Debug)]
 #[repr(C, packed(8))]
@@ -107,14 +110,14 @@ pub struct KernelArgs {
     env_base: u64,
     env_size: u64,
 
-    /// The base pointer to the saved RSDP.
+    /// Physical base of the saved ACPI RSDP or Device Tree Blob.
     ///
-    /// This field can be NULL, and if so, the system has not booted with UEFI or in some other way
-    /// retrieved the RSDPs. The kernel or a userspace driver will thus try searching the BIOS
-    /// memory instead. On UEFI systems, searching is not guaranteed to actually work though.
-    acpi_rsdp_base: u64,
-    /// The size of the RSDP region.
-    acpi_rsdp_size: u64,
+    /// Keep this field synchronized with `hwdesc_base` in
+    /// `danimesq/kernel::startup::KernelArgs`.
+    hwdesc_base: u64,
+    /// Size of the saved hardware descriptor region.
+    /// Keep this field synchronized with `hwdesc_size` in the kernel ABI.
+    hwdesc_size: u64,
 
     areas_base: u64,
     areas_size: u64,
@@ -122,6 +125,24 @@ pub struct KernelArgs {
     bootstrap_base: u64,
     bootstrap_size: u64,
 }
+
+// The kernel consumes the same 12-u64, repr(C, packed(8)) structure.
+// These compile-time checks make accidental ABI drift fail the build.
+const _: () = {
+    assert!(core::mem::size_of::<KernelArgs>() == 96);
+    assert!(core::mem::offset_of!(KernelArgs, kernel_base) == 0);
+    assert!(core::mem::offset_of!(KernelArgs, kernel_size) == 8);
+    assert!(core::mem::offset_of!(KernelArgs, stack_base) == 16);
+    assert!(core::mem::offset_of!(KernelArgs, stack_size) == 24);
+    assert!(core::mem::offset_of!(KernelArgs, env_base) == 32);
+    assert!(core::mem::offset_of!(KernelArgs, env_size) == 40);
+    assert!(core::mem::offset_of!(KernelArgs, hwdesc_base) == 48);
+    assert!(core::mem::offset_of!(KernelArgs, hwdesc_size) == 56);
+    assert!(core::mem::offset_of!(KernelArgs, areas_base) == 64);
+    assert!(core::mem::offset_of!(KernelArgs, areas_size) == 72);
+    assert!(core::mem::offset_of!(KernelArgs, bootstrap_base) == 80);
+    assert!(core::mem::offset_of!(KernelArgs, bootstrap_size) == 88);
+};
 
 fn select_mode(
     os: &impl Os,
@@ -473,7 +494,7 @@ fn main(os: &impl Os) -> (usize, u64, KernelArgs) {
 
     let hwdesc = os.hwdesc();
     println!("Hardware descriptor: {:x?}", hwdesc);
-    let (acpi_rsdp_base, acpi_rsdp_size) = match hwdesc {
+    let (hwdesc_base, hwdesc_size) = match hwdesc {
         OsHwDesc::Acpi(base, size) => (base, size),
         OsHwDesc::DeviceTree(base, size) => (base, size),
         OsHwDesc::NotFound => (0, 0),
@@ -702,8 +723,8 @@ fn main(os: &impl Os) -> (usize, u64, KernelArgs) {
             stack_size: stack_size as u64,
             env_base: env_base as u64,
             env_size: env_size as u64,
-            acpi_rsdp_base,
-            acpi_rsdp_size,
+            hwdesc_base,
+            hwdesc_size,
             areas_base: unsafe { AREAS.as_ptr() as u64 },
             areas_size: unsafe { (AREAS.len() * mem::size_of::<OsMemoryEntry>()) as u64 },
             bootstrap_base,
