@@ -6,7 +6,7 @@
 
 use core::{
     ptr::{self, NonNull},
-    sync::atomic::{compiler_fence, Ordering},
+    sync::atomic::{Ordering, compiler_fence},
 };
 
 const VIRTIO_MAGIC: u32 = 0x7472_6976;
@@ -199,8 +199,7 @@ impl<'a> VirtioMmioBlock<'a> {
         if mmio_base & 3 != 0 {
             return Err(VirtioError::MisalignedMmioBase);
         }
-        if (queue as *mut VirtioQueueMemory as usize) & 4095 != 0
-            || queue_physical_base & 4095 != 0
+        if (queue as *mut VirtioQueueMemory as usize) & 4095 != 0 || queue_physical_base & 4095 != 0
         {
             return Err(VirtioError::MisalignedQueue);
         }
@@ -211,8 +210,8 @@ impl<'a> VirtioMmioBlock<'a> {
             .filter(|end| *end <= (1u64 << 40))
             .ok_or(VirtioError::QueueOutOfRange)?;
 
-        let registers = NonNull::new(mmio_base as *mut u32)
-            .ok_or(VirtioError::MisalignedMmioBase)?;
+        let registers =
+            NonNull::new(mmio_base as *mut u32).ok_or(VirtioError::MisalignedMmioBase)?;
         let mut device = Self {
             registers,
             queue,
@@ -284,8 +283,8 @@ impl<'a> VirtioMmioBlock<'a> {
         device.write_reg(REG_QUEUE_NUM, selected_size as u32);
 
         let descriptor_address = queue_physical_base;
-        let available_address = queue_physical_base
-            + core::mem::offset_of!(VirtioQueueMemory, available_flags) as u64;
+        let available_address =
+            queue_physical_base + core::mem::offset_of!(VirtioQueueMemory, available_flags) as u64;
         let used_address =
             queue_physical_base + core::mem::offset_of!(VirtioQueueMemory, used_flags) as u64;
 
@@ -504,11 +503,7 @@ impl<'a> RedoxFsVirtioDisk<'a> {
 
 #[cfg(feature = "bootloader")]
 impl redoxfs::Disk for RedoxFsVirtioDisk<'_> {
-    unsafe fn read_at(
-        &mut self,
-        block: u64,
-        buffer: &mut [u8],
-    ) -> syscall::Result<usize> {
+    unsafe fn read_at(&mut self, block: u64, buffer: &mut [u8]) -> syscall::Result<usize> {
         let sectors_per_fs_block = redoxfs::BLOCK_SIZE / VIRTIO_BLOCK_SECTOR_SIZE as u64;
         let first_sector = block
             .checked_mul(sectors_per_fs_block)
@@ -544,7 +539,10 @@ mod tests {
         assert_eq!(core::mem::align_of::<VirtioQueueMemory>(), 4096);
         assert_eq!(core::mem::size_of::<Descriptor>(), 16);
         assert_eq!(core::mem::size_of::<RequestHeader>(), 16);
-        assert_eq!(core::mem::offset_of!(VirtioQueueMemory, available_flags) % 2, 0);
+        assert_eq!(
+            core::mem::offset_of!(VirtioQueueMemory, available_flags) % 2,
+            0
+        );
         assert_eq!(core::mem::offset_of!(VirtioQueueMemory, used_flags) % 4, 0);
     }
 

@@ -972,12 +972,7 @@ mod tests {
 
         // The VirtIO-MMIO node is discovered by its compatible string and reg.
         push_node(&mut structure, b"virtio_mmio@a000000");
-        push_property(
-            &mut structure,
-            strings,
-            b"compatible",
-            b"virtio,mmio\0",
-        );
+        push_property(&mut structure, strings, b"compatible", b"virtio,mmio\0");
         let mut virtio_reg = Vec::new();
         push_u32(&mut virtio_reg, 0);
         push_u32(&mut virtio_reg, 0x0A00_0000);
@@ -1296,5 +1291,4 @@ mod tests {
             }]
         );
     }
-
 }

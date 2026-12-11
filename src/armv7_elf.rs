@@ -166,7 +166,8 @@ impl<'a> Elf32Image<'a> {
                 .filter(|end| *end <= ADDRESS_SPACE_END)
                 .ok_or(Elf32Error::InvalidSegmentRange)?;
 
-            if segment.memory_size == 0 || virtual_end <= segment.virtual_address as u64
+            if segment.memory_size == 0
+                || virtual_end <= segment.virtual_address as u64
                 || load_end <= segment.load_address()
             {
                 return Err(Elf32Error::InvalidSegmentRange);
@@ -284,8 +285,7 @@ pub(crate) fn copy_load_segment(
         .filter(|end| *end <= image.bytes.len())
         .ok_or(Elf32Error::SegmentFileRangeOutOfBounds)?;
 
-    destination[..segment.file_size as usize]
-        .copy_from_slice(&image.bytes[file_start..file_end]);
+    destination[..segment.file_size as usize].copy_from_slice(&image.bytes[file_start..file_end]);
     destination[segment.file_size as usize..segment.memory_size as usize].fill(0);
     Ok(())
 }

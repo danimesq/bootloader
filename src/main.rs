@@ -30,11 +30,11 @@ mod os;
 
 mod arch;
 #[cfg(any(target_arch = "arm", test))]
-mod armv7_memory;
-#[cfg(any(target_arch = "arm", test))]
 mod armv7_elf;
 #[cfg(any(target_arch = "arm", test))]
 mod armv7_lpae;
+#[cfg(any(target_arch = "arm", test))]
+mod armv7_memory;
 #[cfg(any(target_arch = "arm", test))]
 mod armv7_virtio;
 mod editor;

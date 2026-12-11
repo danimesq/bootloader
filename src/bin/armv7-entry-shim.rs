@@ -15,11 +15,11 @@ mod armv7_elf;
 #[allow(dead_code)]
 #[path = "../armv7_lpae.rs"]
 mod armv7_lpae;
+#[path = "../armv7_memory.rs"]
+mod armv7_memory;
 #[allow(dead_code)]
 #[path = "../armv7_virtio.rs"]
 mod armv7_virtio;
-#[path = "../armv7_memory.rs"]
-mod armv7_memory;
 #[path = "../fdt.rs"]
 mod fdt;
 #[path = "../memory_abi.rs"]
