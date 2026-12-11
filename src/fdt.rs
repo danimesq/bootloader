@@ -542,7 +542,6 @@ struct NodeFrame<'a> {
 
 impl NodeFrame<'_> {
     const EMPTY: Self = Self {
-        name: &[],
         address_cells: 2,
         size_cells: 1,
         parent_address_cells: 2,
@@ -555,7 +554,6 @@ impl NodeFrame<'_> {
         enabled: true,
         reg: None,
         has_dynamic_size: false,
-        has_ranges: false,
         nonempty_ranges: false,
     };
 }
