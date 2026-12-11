@@ -7,6 +7,9 @@ use core::mem::{align_of, size_of};
 
 use crate::{KernelArgs, os::OsMemoryEntry};
 
+#[cfg(target_arch = "arm")]
+pub(crate) use crate::armv7::{kernel_physical_range, paging_create, paging_framebuffer};
+
 /// ARMv7 LPAE output addresses are limited to a 40-bit physical address space.
 pub const PHYSICAL_ADDRESS_BITS: u32 = 40;
 pub const PHYSICAL_ADDRESS_LIMIT: u64 = 1u64 << PHYSICAL_ADDRESS_BITS;
@@ -45,6 +48,28 @@ fn validate_region(
 ///
 /// The FDT is mandatory on this path. The memory map is an array of
 /// OsMemoryEntry records and therefore must have a whole-record byte length.
+
+/// The high-half kernel slot declared by the paired kernel linker script.
+const KERNEL_VIRTUAL_BASE: u64 = 0xF000_0000;
+const AARCH32_VIRTUAL_LIMIT: u64 = 1u64 << 32;
+
+/// Validate a kernel PT_LOAD span independently from its physical load address.
+pub(crate) fn validate_kernel_virtual_span(
+    span_start: u64,
+    span_end: u64,
+    entry: u64,
+) -> Result<(), &'static str> {
+    if span_start < KERNEL_VIRTUAL_BASE
+        || span_end <= span_start
+        || span_end > AARCH32_VIRTUAL_LIMIT
+        || entry < span_start
+        || entry >= span_end
+    {
+        return Err("kernel ELF PT_LOAD span is outside the linker high-half window");
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_kernel_args(args: &KernelArgs) -> Result<(), HandoffValidationError> {
     validate_region(
         "kernel image",
@@ -136,6 +161,24 @@ mod tests {
             validate_kernel_args(&args),
             Err(HandoffValidationError::MisalignedBase("memory map"))
         );
+    }
+
+    #[test]
+    fn accepts_kernel_linker_high_half_span_after_physical_relocation() {
+        assert_eq!(
+            validate_kernel_virtual_span(0xF000_0000, 0xF012_0000, 0xF000_1000),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn rejects_kernel_elf_still_linked_into_user_or_low_memory() {
+        assert!(validate_kernel_virtual_span(0x4000_0000, 0x4010_0000, 0x4000_0000).is_err());
+    }
+
+    #[test]
+    fn rejects_a_kernel_entry_outside_the_loaded_span() {
+        assert!(validate_kernel_virtual_span(0xF000_0000, 0xF010_0000, 0xF020_0000).is_err());
     }
 
     #[test]

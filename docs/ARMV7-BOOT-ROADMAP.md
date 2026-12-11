@@ -7,11 +7,12 @@ new capability without pretending that a compile-only check is a successful boot
 ## 🌈 Scope of the current PR
 
 The current branch establishes the shared boot ABI and preflight validator,
-keeps the isolated AArch32 entry/FDT/memory-map smoke executable, and adds
-production-facing ARMv7 building blocks for memory-map installation, FDT
-VirtIO discovery, ELF32 loading, LPAE descriptors and block I/O. These blocks
-are independently testable; the production AArch32 backend and full kernel
-handoff are still outstanding.
+keeps the isolated AArch32 entry/FDT/memory-map smoke executable, and wires an
+experimental QEMU-virt production backend around the FDT allocator, VirtIO-
+MMIO/RedoxFS, ELF32 loading, LPAE tables and the final AArch32 handoff. The
+production image now has a dedicated entry/linker/build path. It remains an
+integration candidate: a real kernel boot and the kernel-side marker are still
+required before calling the path complete.
 
 Included:
 
@@ -52,17 +53,17 @@ Included:
   kernel loading.
 - Preserve the existing x86, AArch64 and RISC-V boot paths.
 
-This is still not a complete AArch32 production loader. The target builds
-an isolated entry/FDT/memory-map smoke executable; its fixed QEMU DTB source
-address is a fixture-specific discovery rule, not a universal firmware
-register ABI. The shared production-facing helper can now install an FDT map
-directly in AREAS, and the ARMv7 KernelArgs producer reports the initialized
-record prefix rather than the full 1,024-entry capacity. No ARMv7 Os backend
-calls that helper yet, so the real boot path does not produce or consume this
-map today. The VirtIO, ELF32 and LPAE modules provide independently testable
-contracts, but no production allocator, complete filesystem startup, MMU
-enable sequence or final kernel handoff is wired to them. Host tests and the
-standalone QEMU smoke remain evidence for components, not a complete ARM boot.
+This is not yet a verified end-to-end AArch32 boot. The production backend is
+targeted at QEMU virt and assumes a selected entry protocol with the FDT
+physical address in r2 (zero selects the fixture-specific QEMU fallback). It
+requires SCTLR.M, SCTLR.C and SCTLR.I clear at entry. The heap allocator is a
+monotonic allocator over an FDT-derived Free range; its allocated high-water
+prefix is reserved through handoff. The retained FDT copy and AREAS table are
+inside the linker-defined loader image reservation. The backend wires
+VirtIO-MMIO/RedoxFS, ELF32 PT_LOAD copying, LPAE mapping construction and the
+assembly transition, but these changes still require target CI and real-kernel
+QEMU execution. The entry-shim smoke is component evidence, not a complete
+ARM boot.
 
 ## 🌈 Proposed follow-up pull requests
 

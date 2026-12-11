@@ -1,0 +1,495 @@
+//! Headless ARMv7-A/QEMU-virt platform backend.
+//!
+//! The initial production backend uses the QEMU virt PL011 console and
+//! FDT-discovered VirtIO-MMIO block transport. It expects entry with the MMU
+//! and caches disabled; the incoming r2 register supplies the FDT address.
+//! A zero r2 is accepted only for the QEMU Generic Loader test fixture.
+
+use alloc::alloc::{GlobalAlloc, Layout};
+use core::{
+    ptr,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+use redoxfs::Disk;
+use syscall::{Error, EIO};
+
+use crate::{
+    armv7_memory::{self, MemoryEntry, MemoryKind},
+    armv7_virtio::{
+        probe_block_device, RedoxFsVirtioDisk, VirtioMmioBlock, VirtioQueueMemory,
+    },
+    fdt::{FdtError, PhysicalRange, ValidatedFdt},
+    logger::LOGGER,
+    os::{Os, OsHwDesc, OsKey, OsVideoMode},
+};
+
+#[macro_use]
+mod macros;
+pub(crate) mod serial;
+
+const PAGE_SIZE: usize = 4096;
+const FDT_CAPACITY: usize = 256 * 1024;
+const MEMORY_MAP_CAPACITY: usize = 1024;
+const QEMU_DTB_BASE: u64 = 0x4000_0000;
+const QEMU_DTB_WINDOW_SIZE: u64 = 0x0010_0000;
+const MAX_HEAP_SIZE: usize = 128 * 1024 * 1024;
+const RESERVED_TAIL_SIZE: usize = 16 * 1024 * 1024;
+const KERNEL_DIRECT_MAP_LIMIT: u64 = 0x8000_0000;
+
+#[repr(C, align(4096))]
+struct FdtStorage([u8; FDT_CAPACITY]);
+
+static mut FDT_COPY: FdtStorage = FdtStorage([0; FDT_CAPACITY]);
+static mut PREBOOT_MEMORY_MAP: [MemoryEntry; MEMORY_MAP_CAPACITY] = [MemoryEntry {
+    base: 0,
+    size: 0,
+    kind: MemoryKind::Null,
+}; MEMORY_MAP_CAPACITY];
+static mut VIRTIO_QUEUE: VirtioQueueMemory = VirtioQueueMemory::ZERO;
+
+static HEAP_START: AtomicUsize = AtomicUsize::new(0);
+static HEAP_NEXT: AtomicUsize = AtomicUsize::new(0);
+static HEAP_END: AtomicUsize = AtomicUsize::new(0);
+
+static mut FDT_BASE: u64 = 0;
+static mut FDT_SIZE: usize = 0;
+static mut FDT_SOURCE_BASE: u64 = 0;
+static mut FDT_SOURCE_SIZE: usize = 0;
+static mut QEMU_DTB_FALLBACK: bool = false;
+
+#[global_allocator]
+static ARMV7_ALLOCATOR: BumpAllocator = BumpAllocator;
+
+struct BumpAllocator;
+
+unsafe impl GlobalAlloc for BumpAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if layout.size() == 0 {
+            return layout.align() as *mut u8;
+        }
+
+        let heap_end = HEAP_END.load(Ordering::Acquire);
+        if heap_end == 0 {
+            return ptr::null_mut();
+        }
+
+        let mut current = HEAP_NEXT.load(Ordering::Relaxed);
+        loop {
+            let aligned = match current.checked_add(layout.align() - 1) {
+                Some(value) => value & !(layout.align() - 1),
+                None => return ptr::null_mut(),
+            };
+            let next = match aligned.checked_add(layout.size()) {
+                Some(value) if value <= heap_end => value,
+                _ => return ptr::null_mut(),
+            };
+
+            match HEAP_NEXT.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return aligned as *mut u8,
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    unsafe fn dealloc(&self, _pointer: *mut u8, _layout: Layout) {
+        // Bootloader allocations are retained until handoff. The final memory
+        // map reserves the complete bump-allocated prefix.
+    }
+}
+
+fn initialize_heap(base: usize, size: usize) -> Result<(), &'static str> {
+    let end = base.checked_add(size).ok_or("heap range overflow")?;
+    if base == 0 || base % PAGE_SIZE != 0 || end > KERNEL_DIRECT_MAP_LIMIT as usize {
+        return Err("heap must be page-aligned and inside the ARMv7 direct-map window");
+    }
+    if HEAP_END
+        .compare_exchange(0, end, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("ARMv7 heap was initialized more than once");
+    }
+    HEAP_START.store(base, Ordering::Release);
+    HEAP_NEXT.store(base, Ordering::Release);
+    Ok(())
+}
+
+/// Physical interval from the allocator base through its current high-water mark.
+pub(crate) fn heap_used_range() -> PhysicalRange {
+    let start = HEAP_START.load(Ordering::Acquire);
+    let next = HEAP_NEXT.load(Ordering::Acquire);
+    PhysicalRange {
+        base: start as u64,
+        size: next.saturating_sub(start) as u64,
+    }
+}
+
+pub(crate) fn heap_bounds() -> (u64, u64) {
+    (
+        HEAP_START.load(Ordering::Acquire) as u64,
+        HEAP_END.load(Ordering::Acquire) as u64,
+    )
+}
+
+pub(crate) fn fdt_region() -> (u64, usize) {
+    unsafe { (FDT_BASE, FDT_SIZE) }
+}
+
+pub(crate) fn fdt_bytes() -> &'static [u8] {
+    let (base, size) = fdt_region();
+    unsafe { core::slice::from_raw_parts(base as *const u8, size) }
+}
+
+/// Physical source DTB range, retained for the complete handoff lifetime.
+pub(crate) fn fdt_source_region() -> PhysicalRange {
+    unsafe {
+        PhysicalRange {
+            base: FDT_SOURCE_BASE,
+            size: FDT_SOURCE_SIZE as u64,
+        }
+    }
+}
+
+pub(crate) fn qemu_dtb_fallback() -> bool {
+    unsafe { QEMU_DTB_FALLBACK }
+}
+
+unsafe extern "C" {
+    static __image_start: u8;
+    static __image_end: u8;
+}
+
+fn image_range() -> Result<PhysicalRange, &'static str> {
+    let start = unsafe { ptr::addr_of!(__image_start) as u64 };
+    let end = unsafe { ptr::addr_of!(__image_end) as u64 };
+    let size = end.checked_sub(start).filter(|size| *size > 0)
+        .ok_or("invalid linker image range")?;
+    Ok(PhysicalRange { base: start, size })
+}
+
+fn read_fdt_size(source_base: u64) -> Result<usize, &'static str> {
+    if source_base == 0 || source_base & 7 != 0 || source_base >= (1u64 << 40) {
+        return Err("invalid or unaligned FDT address");
+    }
+    let header = unsafe { core::slice::from_raw_parts(source_base as *const u8, 8) };
+    if header[..4] != [0xD0, 0x0D, 0xFE, 0xED] {
+        return Err("FDT magic is absent at the boot-protocol address");
+    }
+    let size = u32::from_be_bytes(header[4..8].try_into().unwrap()) as usize;
+    if !(40..=FDT_CAPACITY).contains(&size) {
+        return Err("FDT total size exceeds the retained-buffer capacity");
+    }
+    Ok(size)
+}
+
+fn copy_fdt(source_base: u64) -> Result<(u64, usize), &'static str> {
+    let size = read_fdt_size(source_base)?;
+    let source = unsafe { core::slice::from_raw_parts(source_base as *const u8, size) };
+    let validated =
+        ValidatedFdt::new(source, source_base).map_err(FdtError::as_str)?;
+
+    let destination_pointer = unsafe { ptr::addr_of_mut!(FDT_COPY.0).cast::<u8>() };
+    let destination =
+        unsafe { core::slice::from_raw_parts_mut(destination_pointer, FDT_CAPACITY) };
+    let destination_base = destination_pointer as u64;
+    let preserved = validated
+        .preserve_into(destination_base, destination)
+        .map_err(FdtError::as_str)?;
+
+    unsafe {
+        FDT_BASE = preserved.destination_base;
+        FDT_SIZE = preserved.size;
+        FDT_SOURCE_BASE = source_base;
+        FDT_SOURCE_SIZE = size;
+    }
+    Ok((preserved.destination_base, preserved.size))
+}
+
+fn choose_heap(
+    fdt_bytes: &[u8],
+    fdt_base: u64,
+    qemu_fallback: bool,
+    image: PhysicalRange,
+    source_fdt: PhysicalRange,
+) -> Result<(), &'static str> {
+    let mut reservations = [PhysicalRange { base: 0, size: 0 }; 3];
+    let mut reservation_count = 0;
+    reservations[reservation_count] = image;
+    reservation_count += 1;
+    reservations[reservation_count] = source_fdt;
+    reservation_count += 1;
+    if qemu_fallback {
+        reservations[reservation_count] = PhysicalRange {
+            base: QEMU_DTB_BASE,
+            size: QEMU_DTB_WINDOW_SIZE,
+        };
+        reservation_count += 1;
+    }
+
+    let map_pointer = unsafe { ptr::addr_of_mut!(PREBOOT_MEMORY_MAP).cast::<MemoryEntry>() };
+    let map = unsafe { core::slice::from_raw_parts_mut(map_pointer, MEMORY_MAP_CAPACITY) };
+    let summary = armv7_memory::build_from_fdt(
+        fdt_bytes,
+        fdt_base,
+        &reservations[..reservation_count],
+        map,
+    )
+    .map_err(|_| "could not build the initial FDT memory map")?;
+
+    let mut largest = None;
+    for entry in &map[..summary.entries] {
+        if entry.kind != MemoryKind::Free {
+            continue;
+        }
+        let end = entry.base.checked_add(entry.size).ok_or("free RAM range overflow")?;
+        if end > KERNEL_DIRECT_MAP_LIMIT {
+            continue;
+        }
+        if largest.is_none_or(|current: PhysicalRange| entry.size > current.size) {
+            largest = Some(PhysicalRange {
+                base: entry.base,
+                size: entry.size,
+            });
+        }
+    }
+
+    let free = largest.ok_or("FDT exposes no Free RAM below the 2 GiB ARMv7 direct-map limit")?;
+    let heap_size = free
+        .size
+        .min(MAX_HEAP_SIZE as u64)
+        .checked_sub(RESERVED_TAIL_SIZE as u64)
+        .ok_or("not enough RAM remains for the bootloader heap and kernel")?;
+    if heap_size < 32 * 1024 * 1024 {
+        return Err("less than 32 MiB is available for the ARMv7 boot heap");
+    }
+
+    initialize_heap(free.base as usize, heap_size as usize)
+}
+
+fn cpu_has_lpae() -> bool {
+    let id_mmfr0: u32;
+    unsafe {
+        core::arch::asm!(
+            "mrc p15, 0, {value}, c0, c1, 4",
+            value = out(reg) id_mmfr0,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    (id_mmfr0 & 0xF) >= 5
+}
+
+fn require_disabled_mmu_and_caches() -> Result<(), &'static str> {
+    let sctlr: u32;
+    unsafe {
+        core::arch::asm!(
+            "mrc p15, 0, {value}, c1, c0, 0",
+            value = out(reg) sctlr,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    if sctlr & ((1 << 0) | (1 << 2) | (1 << 12)) != 0 {
+        return Err("entry requires SCTLR.M, SCTLR.C and SCTLR.I to be clear");
+    }
+    Ok(())
+}
+
+pub struct OsArmv7 {
+    virtio_mmio: PhysicalRange,
+    fdt_base: u64,
+    fdt_size: usize,
+}
+
+impl OsArmv7 {
+    pub(crate) fn new(fdt_argument: u32) -> Result<Self, &'static str> {
+        require_disabled_mmu_and_caches()?;
+        if !cpu_has_lpae() {
+            return Err("CPU does not advertise ARMv7 LPAE in ID_MMFR0.VMSA");
+        }
+
+        let qemu_fallback = fdt_argument == 0;
+        let source_base = if qemu_fallback {
+            QEMU_DTB_BASE
+        } else {
+            u64::from(fdt_argument)
+        };
+        let (fdt_base, fdt_size) = copy_fdt(source_base)?;
+        unsafe {
+            QEMU_DTB_FALLBACK = qemu_fallback;
+        }
+
+        let image = image_range()?;
+        let fdt_bytes = unsafe { core::slice::from_raw_parts(fdt_base as *const u8, fdt_size) };
+        choose_heap(fdt_bytes, fdt_base, qemu_fallback, image, fdt_source_region())?;
+
+        let validated = ValidatedFdt::new(fdt_bytes, fdt_base).map_err(FdtError::as_str)?;
+        let description = validated.memory_description().map_err(FdtError::as_str)?;
+        let virtio_mmio = unsafe { probe_block_device(description.virtio_mmio()) }
+            .ok_or("FDT contains no accessible VirtIO-MMIO block device")?;
+
+        println!("ARMV7: FDT PRESERVED AT {:#010X}, {} BYTES", fdt_base, fdt_size);
+        println!("ARMV7: HEAP {:#010X}..{:#010X}", heap_bounds().0, heap_bounds().1);
+        println!(
+            "ARMV7: VIRTIO-MMIO {:#010X} SIZE {:#X}",
+            virtio_mmio.base, virtio_mmio.size
+        );
+
+        Ok(Self {
+            virtio_mmio,
+            fdt_base,
+            fdt_size,
+        })
+    }
+}
+
+fn identity_dma_buffer(pointer: *const u8, length: usize) -> Option<u64> {
+    // This conversion is valid only because boot() rejects SCTLR.M != 0
+    // before constructing the allocator or attaching the VirtIO device.
+    let start = pointer as usize as u64;
+    let end = start.checked_add(length as u64)?;
+    if start == 0 || end > KERNEL_DIRECT_MAP_LIMIT {
+        return None;
+    }
+    Some(start)
+}
+
+impl Os for OsArmv7 {
+    type D = RedoxFsVirtioDisk<'static>;
+    type V = core::iter::Empty<OsVideoMode>;
+
+    fn name(&self) -> &str {
+        "armv7/QEMU virt"
+    }
+
+    fn alloc_zeroed_page_aligned(&self, size: usize) -> *mut u8 {
+        let layout = Layout::from_size_align(size.max(1), PAGE_SIZE)
+            .expect("invalid page-aligned ARMv7 allocation");
+        let pointer = unsafe { ARMV7_ALLOCATOR.alloc_zeroed(layout) };
+        assert!(!pointer.is_null(), "ARMv7 physical allocator exhausted");
+        pointer
+    }
+
+    fn page_size(&self) -> usize {
+        PAGE_SIZE
+    }
+
+    fn filesystem(
+        &self,
+        password_opt: Option<&[u8]>,
+    ) -> syscall::Result<redoxfs::FileSystem<Self::D>> {
+        let queue_pointer = unsafe { ptr::addr_of_mut!(VIRTIO_QUEUE) };
+        let queue = unsafe { &mut *queue_pointer };
+        let device = unsafe {
+            VirtioMmioBlock::attach(
+                self.virtio_mmio.base as usize,
+                queue,
+                queue_pointer as u64,
+            )
+        }
+        .map_err(|_| Error::new(EIO))?;
+        let disk = RedoxFsVirtioDisk::new(device, identity_dma_buffer);
+        redoxfs::FileSystem::open(disk, password_opt, Some(0), false)
+    }
+
+    fn hwdesc(&self) -> OsHwDesc {
+        OsHwDesc::DeviceTree(self.fdt_base, self.fdt_size as u64)
+    }
+
+    fn video_outputs(&self) -> usize {
+        0
+    }
+
+    fn video_modes(&self, _output_i: usize) -> Self::V {
+        core::iter::empty()
+    }
+
+    fn set_video_mode(&self, _output_i: usize, _mode: &mut OsVideoMode) {}
+
+    fn best_resolution(&self, _output_i: usize) -> Option<(u32, u32)> {
+        None
+    }
+
+    fn get_key(&self) -> OsKey {
+        match serial::read_byte() {
+            b'\r' | b'\n' => OsKey::Enter,
+            8 | 127 => OsKey::Backspace,
+            byte if byte.is_ascii() => OsKey::Char(byte as char),
+            _ => OsKey::Other,
+        }
+    }
+
+    fn clear_text(&self) {
+        print!("\x1B[2J\x1B[H");
+    }
+
+    fn get_text_position(&self) -> (usize, usize) {
+        (0, 0)
+    }
+
+    fn set_text_position(&self, x: usize, y: usize) {
+        print!("\x1B[{};{}H", y + 1, x + 1);
+    }
+
+    fn set_text_highlight(&self, highlight: bool) {
+        print!("{}", if highlight { "\x1B[7m" } else { "\x1B[0m" });
+    }
+}
+
+pub(crate) fn boot(fdt_argument: u32) -> ! {
+    // With SCTLR.M clear, address-valued pointers are physical addresses.
+    // Refuse an unknown translation regime before touching the PL011 MMIO.
+    if require_disabled_mmu_and_caches().is_err() {
+        halt();
+    }
+    serial::initialize();
+    println!("ARMV7: PRODUCTION LOADER ENTRY");
+    LOGGER.init();
+
+    let mut os = match OsArmv7::new(fdt_argument) {
+        Ok(os) => os,
+        Err(error) => {
+            println!("ARMV7: BOOT SETUP FAILED: {}", error);
+            halt();
+        }
+    };
+
+    let (page_table, kernel_entry, arguments) = crate::main(&mut os);
+    println!(
+        "ARMV7: HANDOFF READY ENTRY={:#010X} TTBR0={:#010X}",
+        kernel_entry, page_table
+    );
+
+    let arguments_pointer = &arguments as *const crate::KernelArgs as usize;
+    if arguments_pointer > u32::MAX as usize || kernel_entry > u32::MAX as u64 {
+        println!("ARMV7: HANDOFF ADDRESS DOES NOT FIT AARCH32");
+        halt();
+    }
+
+    unsafe {
+        crate::armv7_handoff::armv7_lpae_enter(
+            kernel_entry as u32,
+            arguments_pointer as u32,
+            page_table as u64,
+        );
+    }
+}
+
+fn halt() -> ! {
+    loop {
+        unsafe {
+            core::arch::asm!("wfi", options(nomem, nostack, preserves_flags));
+        }
+    }
+}
+
+#[cfg(all(target_arch = "arm", not(test)))]
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    serial::initialize();
+    println!("ARMV7: PANIC: {}", info);
+    halt()
+}

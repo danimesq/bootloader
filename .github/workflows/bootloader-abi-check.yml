@@ -82,3 +82,20 @@ jobs:
           name: armv7-entry-shim-serial
           path: build/armv7-entry-shim.log
           if-no-files-found: ignore
+
+
+  armv7-production-build:
+    name: Build the production ARMv7 loader
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install pinned Rust components
+        run: rustup component add rust-src
+      - name: Build the production AArch32 loader
+        run: make TARGET=armv7a-none-eabi production-loader
+      - name: Preserve the production ELF
+        uses: actions/upload-artifact@v4
+        with:
+          name: armv7-production-loader
+          path: build/armv7-production-loader.elf

@@ -71,3 +71,21 @@ qemu-smoke: $(ENTRY_SHIM)
 		echo "ERROR: QEMU exited unexpectedly with status $$status" >&2; \
 		exit "$$status"; \
 	fi
+
+
+# Production loader build. Kept separate from the no-default-features entry shim.
+PRODUCTION_LOADER:=$(BUILD)/build/armv7-production-loader.elf
+
+.PHONY: production-loader
+production-loader: $(PRODUCTION_LOADER)
+
+$(PRODUCTION_LOADER): $(SOURCE)/Cargo.toml $(SOURCE)/Cargo.lock $(SOURCE)/rust-toolchain.toml $(SOURCE)/linker/armv7a-qemu-virt-production.ld $(SOURCE)/asm/armv7/production-entry.S $(shell find $(SOURCE)/src -type f)
+	mkdir -p "$(dir $(PRODUCTION_LOADER))"
+	RUSTFLAGS="-C target-cpu=cortex-a7 -C panic=abort -C link-arg=-T$(SOURCE)/linker/armv7a-qemu-virt-production.ld -C link-arg=--gc-sections" \
+	cargo rustc \
+		--manifest-path="$(SOURCE)/Cargo.toml" \
+		$(CARGO_ARGS) \
+		--features bootloader \
+		--bin bootloader \
+		-- \
+		--emit link="$@"

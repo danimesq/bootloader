@@ -7,6 +7,9 @@ mod aarch64;
 #[cfg(any(target_arch = "arm", test))]
 pub(crate) mod armv7;
 
+#[cfg(target_arch = "arm")]
+pub(crate) use self::armv7::{kernel_physical_range, paging_create, paging_framebuffer};
+
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 pub use self::x86::*;
 

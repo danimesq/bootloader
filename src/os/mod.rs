@@ -100,3 +100,10 @@ pub trait Os {
     fn set_text_position(&self, x: usize, y: usize);
     fn set_text_highlight(&self, highlight: bool);
 }
+
+#[cfg(target_arch = "arm")]
+pub use self::armv7::*;
+
+#[cfg(target_arch = "arm")]
+#[macro_use]
+pub(crate) mod armv7;

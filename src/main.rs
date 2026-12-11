@@ -1,5 +1,5 @@
 #![no_std]
-#![cfg_attr(any(target_arch = "riscv64", target_os = "uefi"), no_main)]
+#![cfg_attr(any(target_arch = "arm", target_arch = "riscv64", target_os = "uefi"), no_main)]
 
 extern crate alloc;
 
@@ -29,6 +29,8 @@ mod memory_abi;
 mod os;
 
 mod arch;
+#[cfg(target_arch = "arm")]
+mod armv7;
 #[cfg(any(target_arch = "arm", test))]
 mod armv7_elf;
 #[cfg(target_arch = "arm")]
@@ -44,6 +46,15 @@ mod editor;
 mod fdt;
 mod logger;
 mod serial_16550;
+
+#[cfg(target_arch = "arm")]
+core::arch::global_asm!(include_str!("../asm/armv7/production-entry.S"));
+
+#[cfg(target_arch = "arm")]
+#[unsafe(no_mangle)]
+pub extern "C" fn armv7_production_rust_entry(fdt_argument: u32) -> ! {
+    os::armv7::boot(fdt_argument)
+}
 
 const KIBI: usize = 1024;
 const MIBI: usize = KIBI * KIBI;
@@ -758,9 +769,16 @@ fn main(os: &impl Os) -> (usize, u64, KernelArgs) {
     }
 
     #[allow(static_mut_refs)]
+    #[cfg(target_arch = "arm")]
+    let (kernel_base, kernel_size) = arch::armv7::kernel_physical_range()
+        .expect("ARMv7 paging did not publish the loaded kernel physical range");
+    #[cfg(not(target_arch = "arm"))]
+    let (kernel_base, kernel_size) = (kernel.as_ptr() as u64, kernel.len() as u64);
+
     let args = KernelArgs {
-        kernel_base: kernel.as_ptr() as u64,
-        kernel_size: kernel.len() as u64,
+        // Describe the copied PT_LOAD image, not the temporary ELF file buffer.
+        kernel_base,
+        kernel_size,
         stack_base: stack_base as u64,
         stack_size: stack_size as u64,
         env_base: env_base as u64,
