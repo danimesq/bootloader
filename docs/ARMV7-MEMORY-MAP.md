@@ -98,6 +98,10 @@ The host suite separately tests page rounding, reservation subtraction,
 coalescing, overlapping RAM rejection, MMIO exclusion, address overflow and
 output-capacity failures.
 
+The table builder's MAIR attribute indices must remain aligned with the
+kernel's ARMv7 paging contract: AttrIndx 0 is Normal WB/WA, 1 is Device-nGnRE,
+and 2 is Normal non-cacheable (`MAIR0 = 0x004404FF`).
+
 ## 🌈 Explicit boundaries
 
 The builder is available through `install_armv7_memory_map()` in

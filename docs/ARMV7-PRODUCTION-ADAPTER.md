@@ -59,16 +59,31 @@ that the backend must allocate and preserve in the bootstrap contract.
 
 `src/armv7_lpae.rs` builds L1/L2/L3 long-descriptor tables with 4 KiB pages
 from a caller-owned, contiguous, 4 KiB-aligned physical pool. It validates
-32-bit virtual and 40-bit physical ranges and emits Normal WB, Device,
-Normal NC or Normal WT attributes, AF, privileged read-only and execute
-permissions. `MAIR0_VALUE` defines the attribute bytes expected by those
-descriptors.
+32-bit virtual and 40-bit physical ranges and emits the exact attributes configured by the
+ARMv7 kernel: AttrIndx 0 Normal WB/WA, AttrIndx 1 Device-nGnRE, and AttrIndx 2
+Normal non-cacheable (`MAIR0 = 0x004404FF`). It also encodes AF, privileged
+read-only permissions, and paired PXN/UXN execute-never bits.
 
 This is not an MMU transition. The backend must first detect LPAE support and
 the implemented physical-address width, reserve the table pool, create a full
 mapping plan for code/data/stack/KernelArgs/FDT/AREAS/initfs/MMIO, and only
 then configure the ARMv7 translation registers and perform required barriers
 and TLB maintenance.
+
+## 🌈 CPU state and handoff
+
+The assembly boundary in src/armv7_handoff.rs is compiled by the ARMv7 shim.
+It enters SVC mode, masks IRQ/FIQ, sets TTBCR to select a 32-bit TTBR0 LPAE
+regime with TTBR1 disabled, writes MAIR0=0x004404FF to match the kernel, writes
+TTBR0 from the supplied 64-bit physical root, invalidates TLB/I-cache/branch
+predictor state, enables the MMU and I-cache, and branches to kstart with the
+virtual KernelArgs pointer in r0.
+
+The helper intentionally does not allocate tables or perform cache cleaning.
+Its caller must verify LPAE support, start with MMU/data cache/I-cache disabled,
+provide an identity mapping for the transition code, preserve all loaded
+contents, and map both the kernel entry and KernelArgs pointer. It keeps the
+data cache disabled. No production backend invokes this helper yet.
 
 ## 🌈 Remaining production path
 

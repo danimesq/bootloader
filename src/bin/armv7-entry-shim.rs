@@ -13,6 +13,9 @@ use core::{
 #[path = "../armv7_elf.rs"]
 mod armv7_elf;
 #[allow(dead_code)]
+#[path = "../armv7_handoff.rs"]
+mod armv7_handoff;
+#[allow(dead_code)]
 #[path = "../armv7_lpae.rs"]
 mod armv7_lpae;
 #[path = "../armv7_memory.rs"]

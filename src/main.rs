@@ -31,6 +31,8 @@ mod os;
 mod arch;
 #[cfg(any(target_arch = "arm", test))]
 mod armv7_elf;
+#[cfg(target_arch = "arm")]
+mod armv7_handoff;
 #[cfg(any(target_arch = "arm", test))]
 mod armv7_lpae;
 #[cfg(any(target_arch = "arm", test))]

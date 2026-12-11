@@ -65,6 +65,13 @@ The kernel also defines local reservation kinds (`Kernel = 0x100`,
 `Device = 0x101`, and `IdentityMap = 0x102`). Those are not emitted as
 bootloader memory-map kinds.
 
+The bootloader's LPAE attribute indices must match the kernel's
+`src/arch/armv7/paging.rs` setup exactly: `MAIR0 = 0x004404FF`, with AttrIndx
+0 = Normal WB/WA, 1 = Device-nGnRE and 2 = Normal non-cacheable. The initial
+TTBR0 regime is LPAE with `TTBCR.EAE = 1` and `TTBCR.T0SZ = 0`. A mismatch
+between descriptor AttrIndx values and MAIR0 would make the page tables mean
+something different to the kernel than to the loader.
+
 ## 🌈 Enforced invariants
 
 Compile-time assertions in the bootloader check the structure sizes,

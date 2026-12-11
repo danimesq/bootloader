@@ -13,14 +13,14 @@ const DESCRIPTOR_TABLE_OR_PAGE: u64 = 1 << 1;
 const DESCRIPTOR_AF: u64 = 1 << 10;
 const DESCRIPTOR_ATTR_INDEX_SHIFT: u32 = 2;
 const DESCRIPTOR_AP_PRIVILEGED_READ_ONLY: u64 = 0b10 << 6;
-const DESCRIPTOR_SH_OUTER: u64 = 0b10 << 8;
 const DESCRIPTOR_SH_INNER: u64 = 0b11 << 8;
 const DESCRIPTOR_PXN: u64 = 1 << 53;
 const DESCRIPTOR_UXN: u64 = 1 << 54;
 const OUTPUT_ADDRESS_MASK: u64 = 0x0000_00FF_FFFF_F000;
 
-/// MAIR0 bytes: Normal WB, Device nGnRnE, Normal NC, Normal WT.
-pub(crate) const MAIR0_VALUE: u64 = 0x0000_0000_BB44_00FF;
+/// Keep AttrIndx 0..2 identical to kernel/src/arch/armv7/paging.rs.
+/// Attr0=Normal WB/WA, Attr1=Device-nGnRE, Attr2=Normal non-cacheable.
+pub(crate) const MAIR0_VALUE: u32 = 0x0044_04FF;
 
 /// One 4 KiB long-descriptor table page.
 #[repr(C, align(4096))]
@@ -40,7 +40,6 @@ pub(crate) enum MemoryAttribute {
     NormalWriteBack,
     Device,
     NormalNonCacheable,
-    NormalWriteThrough,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -217,9 +216,8 @@ fn page_descriptor(
 ) -> u64 {
     let (attribute_index, shareability) = match attribute {
         MemoryAttribute::NormalWriteBack => (0, DESCRIPTOR_SH_INNER),
-        MemoryAttribute::Device => (1, DESCRIPTOR_SH_OUTER),
+        MemoryAttribute::Device => (1, DESCRIPTOR_SH_INNER),
         MemoryAttribute::NormalNonCacheable => (2, DESCRIPTOR_SH_INNER),
-        MemoryAttribute::NormalWriteThrough => (3, DESCRIPTOR_SH_INNER),
     };
     let mut descriptor = (physical_address & OUTPUT_ADDRESS_MASK)
         | DESCRIPTOR_VALID
@@ -230,11 +228,10 @@ fn page_descriptor(
     if !writable {
         descriptor |= DESCRIPTOR_AP_PRIVILEGED_READ_ONLY;
     }
-    // All mappings are privileged. UXN prevents user execution; PXN is clear
-    // only when this range explicitly needs privileged instruction execution.
-    descriptor |= DESCRIPTOR_UXN;
+    // Match the kernel RMM convention: executable mappings clear both XN
+    // bits; non-executable mappings set UXN and PXN.
     if !executable {
-        descriptor |= DESCRIPTOR_PXN;
+        descriptor |= DESCRIPTOR_PXN | DESCRIPTOR_UXN;
     }
     descriptor
 }
@@ -279,9 +276,25 @@ mod tests {
         assert_ne!(page & DESCRIPTOR_AF, 0);
         assert_ne!(page & DESCRIPTOR_AP_PRIVILEGED_READ_ONLY, 0);
         assert_eq!(page & DESCRIPTOR_PXN, 0);
-        assert_ne!(page & DESCRIPTOR_UXN, 0);
-        assert_eq!(MAIR0_VALUE, 0xBB44_00FF);
+        assert_eq!(page & DESCRIPTOR_UXN, 0);
+        assert_eq!(MAIR0_VALUE, 0x0044_04FF);
         assert_eq!(core::mem::size_of::<LpaeTable>(), 4096);
+    }
+
+    #[test]
+    fn device_and_non_executable_mappings_use_kernel_mair_and_xn_flags() {
+        let mut pool = [LpaeTable::ZERO; 4];
+        let mut map = mapping(MemoryAttribute::Device);
+        map.executable = false;
+        let _summary = build(&mut pool, 0x8000, &[map]).unwrap();
+
+        let l2 = child_index(pool[0].entries[2], 0x8000);
+        let l3 = child_index(pool[l2].entries[0], 0x8000);
+        let page = pool[l3].entries[0];
+        assert_eq!((page >> DESCRIPTOR_ATTR_INDEX_SHIFT) & 0b111, 1);
+        assert_ne!(page & DESCRIPTOR_PXN, 0);
+        assert_ne!(page & DESCRIPTOR_UXN, 0);
+        assert_eq!(MAIR0_VALUE, 0x0044_04FF);
     }
 
     #[test]

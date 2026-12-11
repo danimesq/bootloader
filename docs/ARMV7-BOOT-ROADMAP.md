@@ -158,11 +158,13 @@ zeroing; they do not execute a kernel image.
 
 ### 🌈 ARMv7 LPAE page tables
 
-The separate ARMv7 LPAE table builder is now implemented in
-src/armv7_lpae.rs. It produces a three-level, 4 KiB-granule table from
-caller-supplied physically contiguous table storage, supports 40-bit output
-addresses, and encodes Normal WB, Device, Normal NC and Normal WT attributes,
-privileged read-only permissions, AF and execute-never bits.
+The separate ARMv7 LPAE table builder is implemented in src/armv7_lpae.rs.
+It produces a three-level, 4 KiB-granule table from caller-supplied physically
+contiguous table storage, supports 40-bit output addresses, and encodes the
+kernel's exact MAIR0 attributes: Normal WB/WA, Device-nGnRE and Normal
+non-cacheable, plus privileged read-only permissions, AF and paired PXN/UXN
+execute-never bits. The MAIR0 constant is 0x004404FF and matches the kernel's
+src/arch/armv7/paging.rs.
 
 Still required: detect LPAE and the CPU's implemented PA width, reserve and
 populate the table pool, map every live loader/kernel/FDT/AREAS/stack/initfs
@@ -172,17 +174,20 @@ MMU-enable routine and does not prove that the mappings are sufficient.
 
 ### 🌈 CPU state and kernel handoff
 
-Perform the final architecture-specific transition only after the earlier
-contracts are stable.
+The assembly boundary now exists in src/armv7_handoff.rs. It selects SVC,
+masks IRQ/FIQ, programs the kernel-compatible TTBCR/MAIR0/TTBR0 values,
+invalidates translation and instruction-fetch state, enables the MMU and
+instruction cache, and branches with the virtual KernelArgs pointer in r0.
+It deliberately requires the caller to enter with MMU/data cache/instruction
+cache disabled, to have CPU LPAE support, and to provide an identity-mapped
+transition stub plus complete mappings. It is compiled by the AArch32 smoke
+target, but no production backend calls it yet.
 
-- Establish the required ARMv7 exception mode, stack and interrupt state.
-- Configure LPAE translation registers and required control bits in the
-  architecture-defined order.
-- Use barriers and TLB maintenance where required by the transition.
-- Ensure the entry address and every pointer passed to the kernel are mapped.
-- Pass the KernelArgs pointer in r0, matching the shared ABI.
-- Keep the transition in a small assembly boundary with an explicit register
-  contract; do not hide the transition inside generic Rust code.
+Still required: wire the real allocator, memory map, storage, ELF/initfs
+loading and mapping plan into this boundary. The kernel's kstart contract
+requires SVC mode, LPAE EAE=1, T0SZ=0 and the MAIR0 layout described in
+ARMV7-KERNEL-HANDOFF.md. The loader must pass the virtual KernelArgs pointer
+in r0.
 
 Acceptance: the real loader transfers control to the expected kernel entry
 without returning, and serial evidence distinguishes loader entry, handoff
