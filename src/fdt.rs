@@ -455,7 +455,7 @@ impl<'a> ValidatedFdt<'a> {
                             node.size_cells = parse_cell_count(value)?;
                         }
                         b"device_type" => {
-                            node.device_type_memory = value == b"memory\0";
+                            node.device_type_memory = depth == 1 && value == b"memory\0";
                         }
                         b"reg" => node.reg = Some(value),
                         b"size" => node.has_dynamic_size = true,
@@ -891,6 +891,19 @@ mod tests {
         push_u32(&mut memory_reg, 0);
         push_u32(&mut memory_reg, 0x0800_0000);
         push_property(&mut structure, strings, b"reg", &memory_reg);
+        push_u32(&mut structure, FDT_END_NODE);
+
+        // A nested memory-tagged node must not create a second root RAM bank.
+        push_node(&mut structure, b"soc");
+        push_node(&mut structure, b"memory@50000000");
+        push_property(&mut structure, strings, b"device_type", b"memory\\0");
+        let mut nested_reg = Vec::new();
+        push_u32(&mut nested_reg, 0);
+        push_u32(&mut nested_reg, 0x5000_0000);
+        push_u32(&mut nested_reg, 0);
+        push_u32(&mut nested_reg, 0x0010_0000);
+        push_property(&mut structure, strings, b"reg", &nested_reg);
+        push_u32(&mut structure, FDT_END_NODE);
         push_u32(&mut structure, FDT_END_NODE);
 
         push_node(&mut structure, b"reserved-memory");
