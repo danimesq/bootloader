@@ -103,7 +103,6 @@ pub(crate) struct PreservedFdt {
     pub(crate) version: u32,
 }
 
-
 /// A physical address/size pair extracted from a device tree.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct PhysicalRange {
@@ -254,8 +253,8 @@ impl<'a> ValidatedFdt<'a> {
             return Err(FdtError::OverlappingSections);
         }
 
-        let strings = &bytes[strings_range];
-        let structure = &bytes[struct_range];
+        let strings = &bytes[strings_range.clone()];
+        let structure = &bytes[struct_range.clone()];
         validate_structure(structure, strings)?;
 
         Ok(Self {
@@ -310,16 +309,13 @@ impl<'a> ValidatedFdt<'a> {
                 return Ok(());
             }
 
-            description.add_reserved(PhysicalRange { base: address, size })?;
+            description.add_reserved(PhysicalRange {\n                base: address,\n                size,\n            })?;
         }
 
         Err(FdtError::MissingReservationTerminator)
     }
 
-    fn parse_memory_nodes(
-        &self,
-        description: &mut FdtMemoryDescription,
-    ) -> Result<(), FdtError> {
+    fn parse_memory_nodes(&self, description: &mut FdtMemoryDescription) -> Result<(), FdtError> {
         let structure = &self.bytes[self.struct_range.clone()];
         let strings = &self.bytes[self.strings_range.clone()];
         let mut stack = [NodeFrame::EMPTY; 32];
@@ -327,8 +323,7 @@ impl<'a> ValidatedFdt<'a> {
         let mut cursor = 0usize;
 
         while cursor < structure.len() {
-            let token = read_u32(structure, cursor)
-                .map_err(|_| FdtError::MalformedStructure)?;
+            let token = read_u32(structure, cursor).map_err(|_| FdtError::MalformedStructure)?;
             cursor += 4;
 
             match token {
@@ -422,9 +417,11 @@ impl<'a> ValidatedFdt<'a> {
                     }
 
                     let property_size = read_u32(structure, cursor)
-                        .map_err(|_| FdtError::MalformedStructure)? as usize;
+                        .map_err(|_| FdtError::MalformedStructure)?
+                        as usize;
                     let name_offset = read_u32(structure, cursor + 4)
-                        .map_err(|_| FdtError::MalformedStructure)? as usize;
+                        .map_err(|_| FdtError::MalformedStructure)?
+                        as usize;
                     cursor = cursor.checked_add(8).ok_or(FdtError::MalformedStructure)?;
 
                     let property_name = strings
@@ -853,12 +850,7 @@ mod tests {
         }
     }
 
-    fn push_property(
-        structure: &mut Vec<u8>,
-        strings: &[u8],
-        name: &[u8],
-        value: &[u8],
-    ) {
+    fn push_property(structure: &mut Vec<u8>, strings: &[u8], name: &[u8], value: &[u8]) {
         push_u32(structure, FDT_PROP);
         push_u32(structure, value.len() as u32);
         push_u32(structure, string_table_offset(strings, name));
@@ -869,12 +861,11 @@ mod tests {
     }
 
     fn memory_fdt() -> Vec<u8> {
-        let strings =
-            b"#address-cells\0#size-cells\0device_type\0reg\0ranges\0";
+        let strings = b"#address-cells\0#size-cells\0device_type\0reg\0ranges\0";
         let mut structure = Vec::new();
 
         push_node(&mut structure, b"");
-        push_property(&mut structure, strings, b"#address-cells", &2u32.to_be_bytes());
+        push_property(\n            &mut structure,\n            strings,\n            b"#address-cells",\n            &2u32.to_be_bytes(),\n        );
         push_property(&mut structure, strings, b"#size-cells", &2u32.to_be_bytes());
 
         push_node(&mut structure, b"memory@40000000");
@@ -888,7 +879,7 @@ mod tests {
         push_u32(&mut structure, FDT_END_NODE);
 
         push_node(&mut structure, b"reserved-memory");
-        push_property(&mut structure, strings, b"#address-cells", &2u32.to_be_bytes());
+        push_property(\n            &mut structure,\n            strings,\n            b"#address-cells",\n            &2u32.to_be_bytes(),\n        );
         push_property(&mut structure, strings, b"#size-cells", &2u32.to_be_bytes());
         push_property(&mut structure, strings, b"ranges", &[]);
         push_node(&mut structure, b"boot-reserved@40001000");
