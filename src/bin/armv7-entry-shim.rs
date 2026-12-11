@@ -14,8 +14,8 @@ mod armv7_memory;
 #[path = "../fdt.rs"]
 mod fdt;
 
-use armv7_memory::{MemoryEntry, MemoryKind, MemoryMapError, MemoryMapSummary};
-use fdt::{FdtError, FdtMemoryDescription, PhysicalRange, ValidatedFdt};
+use armv7_memory::{FdtMemoryMapError, MemoryEntry, MemoryKind, MemoryMapSummary};
+use fdt::{FdtError, PhysicalRange};
 
 global_asm!(include_str!("../../asm/armv7/entry.S"));
 
@@ -142,17 +142,7 @@ fn report_preserved_fdt(copy: fdt::PreservedFdt) {
     serial_write(b"\r\n");
 }
 
-fn preserved_qemu_memory_description() -> Result<FdtMemoryDescription, FdtError> {
-    // Parse the retained copy, not the firmware/QEMU-owned source window.
-    let source_ptr = unsafe { ptr::addr_of!(QEMU_DTB_COPY.0).cast::<u8>() };
-    let source = unsafe { core::slice::from_raw_parts(source_ptr, QEMU_VIRT_DTB_WINDOW_SIZE) };
-    let fdt = ValidatedFdt::new(source, source_ptr as u64)?;
-    fdt.memory_description()
-}
-
-fn build_qemu_memory_map(
-    description: &FdtMemoryDescription,
-) -> Result<MemoryMapSummary, MemoryMapError> {
+fn build_qemu_memory_map() -> Result<MemoryMapSummary, FdtMemoryMapError> {
     let image_base = unsafe { ptr::addr_of!(__image_start) as u64 };
     let image_end = unsafe { ptr::addr_of!(__image_end) as u64 };
     let image_size = image_end
@@ -176,12 +166,12 @@ fn build_qemu_memory_map(
     let map_ptr = unsafe { ptr::addr_of_mut!(QEMU_MEMORY_MAP).cast::<MemoryEntry>() };
     let map = unsafe { core::slice::from_raw_parts_mut(map_ptr, MEMORY_MAP_CAPACITY) };
 
-    armv7_memory::build(
-        description.ram(),
-        description.reserved(),
-        &platform_reservations,
-        map,
-    )
+    // Reuse the exact validated FDT-to-shared-map path that the production
+    // ARMv7 loader will call once its platform reservations are available.
+    let source_ptr = unsafe { ptr::addr_of!(QEMU_DTB_COPY.0).cast::<u8>() };
+    let source = unsafe { core::slice::from_raw_parts(source_ptr, QEMU_VIRT_DTB_WINDOW_SIZE) };
+
+    armv7_memory::build_from_fdt(source, source_ptr as u64, &platform_reservations, map)
 }
 
 fn report_memory_map(summary: MemoryMapSummary) {
@@ -222,18 +212,10 @@ pub extern "C" fn armv7_entry_rust() -> ! {
             serial_write(b"ARMV7: FDT PRESERVED\r\n");
             report_preserved_fdt(copy);
 
-            match preserved_qemu_memory_description() {
-                Ok(description) => match build_qemu_memory_map(&description) {
-                    Ok(summary) => report_memory_map(summary),
-                    Err(error) => {
-                        serial_write(b"ARMV7: MEMORY MAP ERROR ");
-                        serial_write(error.as_str().as_bytes());
-                        serial_write(b"\r\n");
-                        halt();
-                    }
-                },
+            match build_qemu_memory_map() {
+                Ok(summary) => report_memory_map(summary),
                 Err(error) => {
-                    serial_write(b"ARMV7: FDT MEMORY ERROR ");
+                    serial_write(b"ARMV7: MEMORY MAP ERROR ");
                     serial_write(error.as_str().as_bytes());
                     serial_write(b"\r\n");
                     halt();
