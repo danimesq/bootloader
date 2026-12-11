@@ -872,7 +872,12 @@ mod tests {
         // CPU nodes legitimately use #size-cells = 0. They do not define the
         // parent cell layout used by memory and reserved-memory reg properties.
         push_node(&mut structure, b"cpus");
-        push_property(&mut structure, strings, b"#address-cells", &1u32.to_be_bytes());
+        push_property(
+            &mut structure,
+            strings,
+            b"#address-cells",
+            &1u32.to_be_bytes(),
+        );
         push_property(&mut structure, strings, b"#size-cells", &0u32.to_be_bytes());
         push_node(&mut structure, b"cpu@0");
         push_u32(&mut structure, FDT_END_NODE);
