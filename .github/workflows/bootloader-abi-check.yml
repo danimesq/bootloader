@@ -1,4 +1,4 @@
-name: Bootloader ABI, ARMv7 preflight and AArch32 entry checks
+name: Bootloader ABI, ARMv7 preflight, FDT and memory-map checks
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         run: cargo test --locked --lib
 
   armv7-entry-shim:
-    name: AArch32 entry shim on QEMU Cortex-A7
+    name: AArch32 entry, FDT and memory map on QEMU Cortex-A7
     runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
@@ -73,7 +73,7 @@ jobs:
           sudo apt-get install --yes qemu-system-arm
       - name: Build the standalone AArch32 ELF
         run: make TARGET=armv7a-none-eabi all
-      - name: Execute the entry shim and require its serial marker
+      - name: Execute entry/FDT/memory-map smoke and require serial markers
         run: make TARGET=armv7a-none-eabi qemu-smoke
       - name: Preserve the QEMU serial log
         if: always()
