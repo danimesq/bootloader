@@ -361,7 +361,6 @@ impl<'a> ValidatedFdt<'a> {
                         };
 
                     stack[depth] = NodeFrame {
-                        name,
                         address_cells: parent_address_cells,
                         size_cells: parent_size_cells,
                         parent_address_cells,
@@ -375,7 +374,6 @@ impl<'a> ValidatedFdt<'a> {
                         enabled: true,
                         reg: None,
                         has_dynamic_size: false,
-                        has_ranges: false,
                         nonempty_ranges: false,
                     };
                     depth += 1;
@@ -450,10 +448,10 @@ impl<'a> ValidatedFdt<'a> {
 
                     let node = &mut stack[depth - 1];
                     match property_name {
-                        b"#address-cells" => {
+                        b"#address-cells" if node.is_root || node.is_reserved_root => {
                             node.address_cells = parse_cell_count(value)?;
                         }
-                        b"#size-cells" => {
+                        b"#size-cells" if node.is_root || node.is_reserved_root => {
                             node.size_cells = parse_cell_count(value)?;
                         }
                         b"device_type" => {
@@ -462,7 +460,6 @@ impl<'a> ValidatedFdt<'a> {
                         b"reg" => node.reg = Some(value),
                         b"size" => node.has_dynamic_size = true,
                         b"ranges" => {
-                            node.has_ranges = true;
                             node.nonempty_ranges = !value.is_empty();
                         }
                         b"status" => {
@@ -528,7 +525,6 @@ impl<'a> ValidatedFdt<'a> {
 
 #[derive(Clone, Copy)]
 struct NodeFrame<'a> {
-    name: &'a [u8],
     address_cells: u32,
     size_cells: u32,
     parent_address_cells: u32,
@@ -541,7 +537,6 @@ struct NodeFrame<'a> {
     enabled: bool,
     reg: Option<&'a [u8]>,
     has_dynamic_size: bool,
-    has_ranges: bool,
     nonempty_ranges: bool,
 }
 
@@ -875,6 +870,15 @@ mod tests {
             &2u32.to_be_bytes(),
         );
         push_property(&mut structure, strings, b"#size-cells", &2u32.to_be_bytes());
+
+        // CPU nodes legitimately use #size-cells = 0. They do not define the
+        // parent cell layout used by memory and reserved-memory reg properties.
+        push_node(&mut structure, b"cpus");
+        push_property(&mut structure, strings, b"#address-cells", &1u32.to_be_bytes());
+        push_property(&mut structure, strings, b"#size-cells", &0u32.to_be_bytes());
+        push_node(&mut structure, b"cpu@0");
+        push_u32(&mut structure, FDT_END_NODE);
+        push_u32(&mut structure, FDT_END_NODE);
 
         push_node(&mut structure, b"memory@40000000");
         push_property(&mut structure, strings, b"device_type", b"memory\0");
