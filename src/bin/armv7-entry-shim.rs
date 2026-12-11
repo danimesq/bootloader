@@ -9,10 +9,10 @@ use core::{
     ptr,
 };
 
-#[path = "../fdt.rs"]
-mod fdt;
 #[path = "../armv7_memory.rs"]
 mod armv7_memory;
+#[path = "../fdt.rs"]
+mod fdt;
 
 use armv7_memory::{MemoryEntry, MemoryKind, MemoryMapError, MemoryMapSummary};
 use fdt::{FdtError, FdtMemoryDescription, PhysicalRange, ValidatedFdt};
@@ -146,9 +146,7 @@ fn report_preserved_fdt(copy: fdt::PreservedFdt) {
 fn preserved_qemu_memory_description() -> Result<FdtMemoryDescription, FdtError> {
     // Parse the retained copy, not the firmware/QEMU-owned source window.
     let source_ptr = unsafe { ptr::addr_of!(QEMU_DTB_COPY.0).cast::<u8>() };
-    let source = unsafe {
-        core::slice::from_raw_parts(source_ptr, QEMU_VIRT_DTB_WINDOW_SIZE)
-    };
+    let source = unsafe { core::slice::from_raw_parts(source_ptr, QEMU_VIRT_DTB_WINDOW_SIZE) };
     let fdt = ValidatedFdt::new(source, source_ptr as u64)?;
     fdt.memory_description()
 }
