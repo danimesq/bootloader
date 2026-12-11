@@ -585,8 +585,7 @@ mod tests {
     #[test]
     fn accepts_unaligned_kernel_pt_load_and_rounds_mapping_outward() {
         let image_virtual_base = 0xF000_0000;
-        let (page_base, page_end) =
-            segment_virtual_page_range(0xF000_0034, 0x180).unwrap();
+        let (page_base, page_end) = segment_virtual_page_range(0xF000_0034, 0x180).unwrap();
 
         assert_eq!(page_base, 0xF000_0000);
         assert_eq!(page_end, 0xF000_1000);
@@ -596,8 +595,7 @@ mod tests {
     #[test]
     fn preserves_physical_offset_for_later_unaligned_kernel_pt_load() {
         let image_virtual_base = 0xF000_0000;
-        let (page_base, page_end) =
-            segment_virtual_page_range(0xF000_1034, 0x900).unwrap();
+        let (page_base, page_end) = segment_virtual_page_range(0xF000_1034, 0x900).unwrap();
 
         assert_eq!(page_base, 0xF000_1000);
         assert_eq!(page_end, 0xF000_2000);
