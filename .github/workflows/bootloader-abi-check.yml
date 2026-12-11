@@ -4,7 +4,7 @@ on:
   push:
     branches: [armv7-kernel-handoff-abi]
   pull_request:
-    branches: [master]
+    branches: [main, master]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
