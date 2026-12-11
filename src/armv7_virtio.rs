@@ -476,10 +476,7 @@ impl<'a> VirtioMmioBlock<'a> {
 /// Validate a DMA buffer according to VirtIO's byte-addressed descriptor
 /// contract. Sector-sized transfers need not start on a sector boundary.
 fn validate_dma_buffer(length: usize, physical_address: u64) -> Result<(), VirtioError> {
-    if length == 0
-        || length % VIRTIO_BLOCK_SECTOR_SIZE != 0
-        || length > (u32::MAX - 1) as usize
-    {
+    if length == 0 || length % VIRTIO_BLOCK_SECTOR_SIZE != 0 || length > (u32::MAX - 1) as usize {
         return Err(VirtioError::InvalidBuffer);
     }
 
