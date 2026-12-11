@@ -9,12 +9,12 @@ use core::{
     ptr,
 };
 
-#[path = "../memory_abi.rs"]
-mod memory_abi;
 #[path = "../armv7_memory.rs"]
 mod armv7_memory;
 #[path = "../fdt.rs"]
 mod fdt;
+#[path = "../memory_abi.rs"]
+mod memory_abi;
 
 use armv7_memory::{FdtMemoryMapError, MemoryEntry, MemoryKind, MemoryMapSummary};
 use fdt::{FdtError, PhysicalRange};

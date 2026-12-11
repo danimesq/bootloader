@@ -12,7 +12,6 @@ const PAGE_MASK: u64 = PAGE_SIZE - 1;
 const PHYSICAL_ADDRESS_LIMIT: u64 = 1u64 << 40;
 const MAX_WORK_RANGES: usize = 128;
 
-
 /// Errors that prevent producing a safe, non-overlapping physical memory map.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MemoryMapError {
@@ -74,9 +73,7 @@ pub(crate) fn build_from_fdt(
     output: &mut [MemoryEntry],
 ) -> Result<MemoryMapSummary, FdtMemoryMapError> {
     let fdt = ValidatedFdt::new(bytes, source_base).map_err(FdtMemoryMapError::Fdt)?;
-    let description = fdt
-        .memory_description()
-        .map_err(FdtMemoryMapError::Fdt)?;
+    let description = fdt.memory_description().map_err(FdtMemoryMapError::Fdt)?;
 
     build(
         description.ram(),
