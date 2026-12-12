@@ -41,11 +41,11 @@ printf 'RedoxFtw' > "$root/usr/lib/boot/initfs"
 truncate -s 64M "$disk"
 redoxfs-ar "$disk" "$root"
 
+# The production driver negotiates VirtIO-MMIO v2 / VERSION_1. QEMU's
+# virtio-mmio transport defaults to legacy mode unless explicitly disabled.
 status=0
 timeout "$QEMU_TIMEOUT" "$QEMU" \
     -machine virt,secure=off,virtualization=off,highmem=off \
-    # The production driver negotiates VirtIO-MMIO v2 / VERSION_1. QEMU's \
-    # virtio-mmio transport defaults to legacy mode unless explicitly disabled. \
     -global virtio-mmio.force-legacy=false \
     -cpu cortex-a7 \
     -smp 1 -m 128M \
