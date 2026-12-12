@@ -44,6 +44,9 @@ redoxfs-ar "$disk" "$root"
 status=0
 timeout "$QEMU_TIMEOUT" "$QEMU" \
     -machine virt,secure=off,virtualization=off,highmem=off \
+    # The production driver negotiates VirtIO-MMIO v2 / VERSION_1. QEMU's \
+    # virtio-mmio transport defaults to legacy mode unless explicitly disabled. \
+    -global virtio-mmio.force-legacy=false \
     -cpu cortex-a7 \
     -smp 1 -m 128M \
     -display none -monitor none -serial stdio \
