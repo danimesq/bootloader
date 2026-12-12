@@ -14,6 +14,8 @@ pub(crate) use crate::armv7::{kernel_physical_range, paging_create, paging_frame
 pub const PHYSICAL_ADDRESS_BITS: u32 = 40;
 pub const PHYSICAL_ADDRESS_LIMIT: u64 = 1u64 << PHYSICAL_ADDRESS_BITS;
 const PAGE_SIZE: u64 = 4096;
+const KERNEL_PHYS_OFFSET: u64 = 0x8000_0000;
+const KERNEL_DIRECT_MAP_PHYSICAL_LIMIT: u64 = 0x8000_0000;
 
 /// Why an ARMv7 handoff cannot safely be consumed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,6 +72,52 @@ pub(crate) fn validate_kernel_virtual_span(
     Ok(())
 }
 
+/// Return the AArch32 virtual address used for the KernelArgs pointer in r0.
+///
+/// The producer stores KernelArgs at the beginning of the physical boot-stack
+/// reservation. The kernel preserves that reservation in its PHYS_OFFSET
+/// direct map, so the handoff pointer must be PA + 0x80000000, not the raw
+/// physical pointer into the loader's identity-mapped image.
+pub(crate) fn kernel_args_virtual_address(
+    stack_base: u64,
+    stack_size: u64,
+) -> Result<u32, HandoffValidationError> {
+    let args_size = size_of::<KernelArgs>() as u64;
+    if stack_size < args_size {
+        return Err(HandoffValidationError::MissingRange("KernelArgs storage in boot stack"));
+    }
+    validate_region(
+        "KernelArgs storage",
+        stack_base,
+        args_size,
+        align_of::<KernelArgs>() as u64,
+    )?;
+
+    let stack_end = stack_base.checked_add(stack_size).ok_or(
+        HandoffValidationError::PhysicalRangeOutOfBounds("boot stack direct map"),
+    )?;
+    if stack_base >= KERNEL_DIRECT_MAP_PHYSICAL_LIMIT
+        || stack_end > KERNEL_DIRECT_MAP_PHYSICAL_LIMIT
+    {
+        return Err(HandoffValidationError::PhysicalRangeOutOfBounds(
+            "boot stack direct map",
+        ));
+    }
+
+    let virtual_address = stack_base
+        .checked_add(KERNEL_PHYS_OFFSET)
+        .filter(|address| *address < (1u64 << 32))
+        .ok_or(HandoffValidationError::PhysicalRangeOutOfBounds(
+            "KernelArgs virtual pointer",
+        ))?;
+    u32::try_from(virtual_address).map_err(|_| {
+        HandoffValidationError::PhysicalRangeOutOfBounds("KernelArgs virtual pointer")
+    })
+}
+
+/// Validate the physical ranges consumed by the ARMv7 entry path. The stack
+/// reservation must also be large enough to hold KernelArgs and stay inside
+/// the kernel's 2 GiB physical direct-map window.
 pub(crate) fn validate_kernel_args(args: &KernelArgs) -> Result<(), HandoffValidationError> {
     validate_region(
         "kernel image",
@@ -92,6 +140,8 @@ pub(crate) fn validate_kernel_args(args: &KernelArgs) -> Result<(), HandoffValid
         args.bootstrap_size,
         PAGE_SIZE,
     )?;
+
+    kernel_args_virtual_address(args.stack_base, args.stack_size)?;
 
     if args.areas_size % size_of::<OsMemoryEntry>() as u64 != 0 {
         return Err(HandoffValidationError::InvalidMemoryMapLength);
@@ -179,6 +229,34 @@ mod tests {
     #[test]
     fn rejects_a_kernel_entry_outside_the_loaded_span() {
         assert!(validate_kernel_virtual_span(0xF000_0000, 0xF010_0000, 0xF020_0000).is_err());
+    }
+
+    #[test]
+    fn places_kernel_args_in_the_boot_stack_direct_map_alias() {
+        assert_eq!(
+            kernel_args_virtual_address(0x4200_0000, 0x2_0000),
+            Ok(0xC200_0000)
+        );
+    }
+
+    #[test]
+    fn rejects_a_boot_stack_too_small_for_kernel_args() {
+        assert_eq!(
+            kernel_args_virtual_address(0x4200_0000, 64),
+            Err(HandoffValidationError::MissingRange(
+                "KernelArgs storage in boot stack"
+            ))
+        );
+    }
+
+    #[test]
+    fn rejects_a_boot_stack_outside_the_kernel_direct_map() {
+        assert_eq!(
+            kernel_args_virtual_address(0x7FFF_0000, 0x2_0000),
+            Err(HandoffValidationError::PhysicalRangeOutOfBounds(
+                "boot stack direct map"
+            ))
+        );
     }
 
     #[test]

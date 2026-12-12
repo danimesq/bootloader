@@ -1,100 +1,81 @@
 # 🌈 ARMv7 production adapter contracts
 
-This note records the reusable pieces added after the initial AArch32 smoke
-test. It deliberately separates implemented primitives from the platform
-backend that must compose them.
+This note distinguishes the shared implementation primitives from the
+current QEMU-virt production backend that composes them.
 
-## 🌈 FDT and the production memory map
+## 🌈 FDT and physical memory map
 
-`ValidatedFdt::memory_description()` returns root RAM and static reservations,
-and now also exposes enabled `virtio,mmio` nodes with their `reg` ranges.
-VirtIO ranges remain outside the RAM map. The current MMIO probe requires the
-range to be directly accessible at the address supplied by the parent bus;
-non-identity FDT `ranges` translation is not implemented.
+The production backend validates and preserves the FDT, extracts RAM and
+reservations, discovers the enabled VirtIO-MMIO block device, and creates the
+shared 24-byte `OsMemoryEntry` array. The complete loader image, original FDT
+source, FDT copy and allocator high-water range are reserved before handoff.
+Only FDT-declared RAM below the kernel's 2 GiB direct-map limit is used by the
+initial allocator.
 
-`install_armv7_memory_map(fdt_bytes, fdt_physical_base, reservations)` calls
-the bounded FDT-to-memory-map builder directly into the shared `AREAS` array.
-The ARMv7 `KernelArgs` producer then reports the initialized record prefix in
-`areas_size`. The backend must pass a retained FDT copy and include all
-loader-owned objects in the reservation list. In particular, the linked
-loader image must cover the static `AREAS` array itself.
-
-The helper is ready for the backend, but there is no production ARMv7 `Os`
-implementation in this branch to call it yet.
+The current platform implementation intentionally rejects unsupported
+address layouts instead of silently assuming that arbitrary MMIO or RAM is
+identity mapped. Non-identity bus `ranges` translation for the VirtIO probe
+is not implemented yet.
 
 ## 🌈 VirtIO-MMIO and RedoxFS
 
-`src/armv7_virtio.rs` implements a small synchronous VirtIO-MMIO v2 block
-reader. It requires the mandatory `VERSION_1` feature, a queue of at least
-four entries, a 4 KiB-aligned physically contiguous queue allocation, and
-bounded polling. Requests use a three-descriptor chain and operate on 512-byte
-sectors. Reads are supported; writes return `EIO` through the RedoxFS adapter.
+`src/armv7_virtio.rs` implements a bounded synchronous VirtIO-MMIO v2 block
+reader with the mandatory VERSION_1 feature, a page-aligned physically
+contiguous queue and three-descriptor requests. Reads are supported; writes
+return EIO through the RedoxFS adapter.
 
-The backend must:
-- Map the selected FDT-declared MMIO range with Device memory attributes.
-- Use `probe_block_device()` only after translating the FDT bus address and
-  mapping the range.
-- Allocate and reserve a DMA-visible `VirtioQueueMemory` page.
-- Supply a buffer-translation callback that proves the complete read buffer
-  is physically contiguous and DMA-accessible.
-- Attach the device and pass `RedoxFsVirtioDisk` into RedoxFS.
-
-No disk has been attached by the smoke test, and no RedoxFS volume has yet
-been opened through this transport.
+The QEMU-virt backend translates the FDT-provided MMIO aperture, maps it with
+Device attributes, allocates and reserves the DMA queue, and attaches the
+read-only `RedoxFsVirtioDisk` adapter. The production path opens RedoxFS and
+loads `usr/lib/boot/kernel` and `usr/lib/boot/initfs` from it.
 
 ## 🌈 ELF32 PT_LOAD loading
 
-`Elf32Image::new()` validates ELF32 little-endian `ET_EXEC` for `EM_ARM`,
+`Elf32Image::new()` validates ELF32 little-endian ET_EXEC for EM_ARM,
 bounds the program-header table and each file range, checks alignment and
 32-bit address overflow, rejects overlapping load ranges, and requires the
-entry point to belong to an executable `PT_LOAD` segment.
+entry point to belong to an executable PT_LOAD segment.
 
-`load_segments()` exposes the validated segment records.
-`copy_load_segment()` copies the file-backed bytes and zeroes the remaining
-`p_memsz` tail. The caller still owns segment allocation, placement,
-reservation, mapping and entry transfer. Initfs remains a separate raw image
-that the backend must allocate and preserve in the bootstrap contract.
+The platform backend copies all validated PT_LOAD segments into one
+contiguous page-aligned physical allocation, zeroes memory tails and maps the
+segments into the kernel's high-half window beginning at 0xF0000000. Writable
+and executable permissions are preserved per segment.
 
 ## 🌈 ARMv7 LPAE table construction
 
 `src/armv7_lpae.rs` builds L1/L2/L3 long-descriptor tables with 4 KiB pages
 from a caller-owned, contiguous, 4 KiB-aligned physical pool. It validates
-32-bit virtual and 40-bit physical ranges and emits the exact attributes configured by the
-ARMv7 kernel: AttrIndx 0 Normal WB/WA, AttrIndx 1 Device-nGnRE, and AttrIndx 2
-Normal non-cacheable (`MAIR0 = 0x004404FF`). It also encodes AF, privileged
-read-only permissions, and paired PXN/UXN execute-never bits.
+32-bit virtual and 40-bit physical ranges and emits the exact attributes
+configured by the kernel: AttrIndx 0 Normal WB/WA, AttrIndx 1 Device-nGnRE,
+and AttrIndx 2 Normal non-cacheable (`MAIR0 = 0x004404FF`).
 
-This is not an MMU transition. The backend must first detect LPAE support and
-the implemented physical-address width, reserve the table pool, create a full
-mapping plan for code/data/stack/KernelArgs/FDT/AREAS/initfs/MMIO, and only
-then configure the ARMv7 translation registers and perform required barriers
-and TLB maintenance.
+The QEMU-virt backend checks LPAE support and the disabled MMU/cache entry
+state, creates the complete initial mapping plan for the loader, kernel,
+direct-mapped RAM, VirtIO-MMIO and PL011, then performs the assembly
+translation-register transition.
 
 ## 🌈 CPU state and handoff
 
-The assembly boundary in src/armv7_handoff.rs is compiled by the ARMv7 shim.
-It enters SVC mode, masks IRQ/FIQ, sets TTBCR to select a 32-bit TTBR0 LPAE
-regime with TTBR1 disabled, writes MAIR0=0x004404FF to match the kernel, writes
-TTBR0 from the supplied 64-bit physical root, invalidates TLB/I-cache/branch
-predictor state, enables the MMU and I-cache, and branches to kstart with the
-virtual KernelArgs pointer in r0.
+The assembly boundary in `src/armv7_handoff.rs` enters SVC mode, masks
+IRQ/FIQ, selects 32-bit TTBR0 LPAE with TTBR1 walks disabled, writes
+MAIR0=0x004404FF, installs TTBR0, invalidates TLB/I-cache/branch-predictor
+state, enables the MMU and I-cache, and branches to `kstart`.
 
-The helper intentionally does not allocate tables or perform cache cleaning.
-Its caller must verify LPAE support, start with MMU/data cache/I-cache disabled,
-provide an identity mapping for the transition code, preserve all loaded
-contents, and map both the kernel entry and KernelArgs pointer. It keeps the
-data cache disabled. No production backend invokes this helper yet.
+The producer writes the 96-byte `KernelArgs` object at physical
+`stack_base`, in a range the kernel preserves through its direct map. It
+passes `stack_base + 0x80000000` in r0. All address/size fields inside the
+structure remain physical values, matching the kernel's `KernelArgs`
+helpers. The data cache remains disabled until a later cache-policy milestone.
 
-## 🌈 Remaining production path
+## 🌈 End-to-end evidence boundary
 
-The next integrated backend must define a real AArch32 entry protocol and FDT
-source, allocate and reserve all physical objects, install the memory map,
-attach VirtIO and open RedoxFS, allocate/copy every ELF32 PT_LOAD segment,
-load initfs and environment, build all required LPAE mappings, and perform a
-small assembly handoff with an explicit register contract. The kernel must
-receive the KernelArgs pointer in r0 and enter its real `kstart` path.
+The bootloader CI now includes an integration job that builds the paired
+ARMv7 kernel branch and production loader, creates a RedoxFS image containing
+the actual `kernel.elf` plus a minimal magic-valid initfs fixture, then boots
+both on QEMU `virt`. It requires `ARMV7: PAGE TABLE ACTIVE` and the real
+kernel's `ARMV7: KMAIN ENTERED` marker.
 
-The acceptance test is an end-to-end QEMU boot of the actual bootloader and
-actual ARMv7 kernel, ending with the kernel-side serial marker
-`ARMV7: KMAIN ENTERED`. The existing smoke test's serial output is not a
-substitute for that marker.
+This verifies the producer/consumer path through the kernel's page-table
+switch and into `startup::kmain`. It does not claim first userspace execution,
+SMP, QEMU H3 or Orange Pi One hardware. The standalone entry/FDT/map smoke
+fixture remains a separate and weaker test.

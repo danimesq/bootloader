@@ -1,8 +1,9 @@
 # 🌈 ARMv7 production backend (experimental)
 
-This document describes the first wired AArch32 production-loader path for
-QEMU virt. It is an implementation checkpoint, not a claim that the real
-Redox kernel has booted successfully.
+This document describes the AArch32 production-loader path targeting QEMU
+`virt`. The binary contract and producer are implemented; end-to-end boot
+evidence is enforced by a separate QEMU integration job. A successful build
+alone is not considered boot evidence.
 
 ## Entry contract
 
@@ -20,29 +21,29 @@ storage inside the loader image. Its source range is kept reserved as well.
 The allocator is a monotonic bump allocator initialized from an FDT-derived
 Free RAM range below the 2 GiB kernel direct-map limit. The allocator never
 frees before handoff. The final AREAS map reserves the loader image, original
-FDT source and allocator high-water prefix, which accounts for allocations
-made for the kernel image, stack, environment, bootstrap/initfs, VirtIO queue
-and LPAE page-table pool.
-
-This policy deliberately rejects memory layouts outside the current QEMU-virt
-addressing assumptions instead of silently treating arbitrary physical memory
-as identity mapped. DMA pointer conversion is permitted only while the MMU is
-disabled and only for buffers inside the checked address window.
+FDT source and allocator high-water prefix, including the kernel image,
+bootstrap/initfs, environment, boot-stack reservation, VirtIO queue and LPAE
+page-table pool.
 
 ## Kernel image and mappings
 
 The ELF32/ARM loader validates PT_LOAD spans against the kernel's high-half
-linker window beginning at 0xF0000000, copies each segment into one contiguous
-physical allocation and builds mappings with the segment's writable and
-executable permissions. It also constructs the kernel direct-map view for
-RAM, identity maps the loader image for the transition stub/active stack, and
-maps discovered VirtIO-MMIO and the QEMU PL011 window as Device memory.
+linker window beginning at 0xF0000000, copies the segments into one contiguous
+physical allocation, and preserves writable/executable segment permissions.
+It constructs the kernel's physical direct-map aliases, maps the loader image
+for the transition, and maps FDT-discovered VirtIO-MMIO plus QEMU PL011 as
+Device memory.
 
-The LPAE builder creates the table hierarchy in separately allocated,
-page-aligned memory. The transition assembly installs the kernel-compatible
-TTBR0/MAIR0 configuration, invalidates translation/fetch state, enables the
-MMU and I-cache, then branches with the KernelArgs pointer in r0. The data
-cache intentionally remains disabled at this stage.
+The handoff structure is written at the beginning of the allocated
+`KernelArgs.stack_base` reservation. The pointer in r0 is the direct-map
+virtual alias `stack_base + 0x80000000`, not a raw physical pointer into the
+loader's own stack. This matters because the kernel switches to its own TTBR
+during early startup.
+
+The transition assembly selects SVC mode, masks IRQ/FIQ, installs the
+kernel-compatible TTBR0/MAIR0 configuration, invalidates translation/fetch
+state, enables the MMU and I-cache, and branches to `kstart`. The data cache
+intentionally remains disabled in this first experimental path.
 
 ## Build and evidence
 
@@ -59,8 +60,22 @@ Build the production ARMv7 loader ELF with:
 make TARGET=armv7a-none-eabi production-loader
 ~~~
 
-GitHub Actions builds both images separately. The smoke marker
-ARMV7: ENTRY SHIM ENTERED proves only the standalone fixture. The required
-end-to-end acceptance remains ARMV7: KMAIN ENTERED emitted by the pinned
-real kernel in QEMU. No full boot should be declared until that marker is
-observed and the logs are retained.
+The end-to-end test additionally builds the paired kernel branch, creates a
+minimal RedoxFS test image, and runs both binaries together:
+
+~~~sh
+cargo install redoxfs --version 0.8.0 --locked --no-default-features --features std,log --bin redoxfs-ar
+KERNEL_ELF=/path/to/kernel.elf \
+BOOTLOADER_ELF=/path/to/armv7-production-loader.elf \
+bash scripts/test-armv7-kernel-qemu.sh
+~~~
+
+The integration test requires the real kernel marker
+`ARMV7: KMAIN ENTERED` and the post-TTBR marker
+`ARMV7: PAGE TABLE ACTIVE`. The standalone marker
+`ARMV7: ENTRY SHIM ENTERED` remains a separate smoke result and cannot
+satisfy the full-kernel gate.
+
+The initial acceptance boundary is single-core QEMU `virt` reaching
+`startup::kmain`. First userspace execution, SMP, H3 and physical-board
+support remain later milestones.

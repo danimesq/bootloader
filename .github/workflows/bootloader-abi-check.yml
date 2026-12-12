@@ -99,3 +99,56 @@ jobs:
         with:
           name: armv7-production-loader
           path: build/armv7-production-loader.elf
+
+  armv7-full-kernel-qemu:
+    name: Production handoff boots the real kernel to kmain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out the bootloader PR
+        uses: actions/checkout@v4
+      - name: Check out the paired M3 kernel branch
+        uses: actions/checkout@v4
+        with:
+          repository: danimesq/kernel
+          ref: armv7-m3-qemu-h3-kernel-boot
+          path: kernel
+      - name: Install pinned Rust components
+        run: rustup component add rust-src --toolchain nightly-2026-05-24
+      - name: Build the real ARMv7 kernel ELF
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+          mkdir -p build/armv7
+          cargo rustc \\
+            --bin kernel \\
+            --manifest-path Cargo.toml \\
+            --target armv7a-none-eabi \\
+            --release \\
+            -Z build-std=core,alloc -Zbuild-std-features=compiler-builtins-mem \\
+            --features= \\
+            -- \\
+            -C link-arg=-T -C link-arg=linkers/armv7.ld \\
+            -C link-arg=-z -C link-arg=max-page-size=0x1000 \\
+            --emit link=build/armv7/kernel.elf
+      - name: Build the production ARMv7 bootloader
+        run: make TARGET=armv7a-none-eabi production-loader
+      - name: Install RedoxFS 0.8 tooling matching the bootloader dependency
+        run: cargo install redoxfs --version 0.8.0 --locked --no-default-features --features std,log --bin redoxfs-ar
+      - name: Install QEMU ARM system emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes qemu-system-arm
+      - name: Boot the production loader and require the real KMAIN marker
+        env:
+          KERNEL_ELF: ${{ github.workspace }}/kernel/build/armv7/kernel.elf
+          BOOTLOADER_ELF: ${{ github.workspace }}/build/armv7-production-loader.elf
+          QEMU_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu.log
+        run: bash scripts/test-armv7-kernel-qemu.sh
+      - name: Preserve full-kernel QEMU evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: armv7-full-kernel-qemu-evidence
+          path: build/armv7-kernel-qemu.log
+          if-no-files-found: warn

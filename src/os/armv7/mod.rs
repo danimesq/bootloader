@@ -469,16 +469,37 @@ pub(crate) fn boot(fdt_argument: u32) -> ! {
         kernel_entry, page_table
     );
 
-    let arguments_pointer = &arguments as *const crate::KernelArgs as usize;
-    if arguments_pointer > u32::MAX as usize || kernel_entry > u32::MAX as u64 {
-        println!("ARMV7: HANDOFF ADDRESS DOES NOT FIT AARCH32");
+    // KernelArgs must survive the kernel's own TTBR switch. A local variable
+    // here would live in the loader image/stack, which the final kernel page
+    // tables do not promise to retain. Store it at the start of the already
+    // reserved boot-stack allocation; the kernel maps that range at
+    // PHYS_OFFSET + PA and therefore can safely dereference this virtual alias.
+    let arguments_physical = arguments.stack_base;
+    let arguments_virtual = crate::arch::armv7::kernel_args_virtual_address(
+        arguments.stack_base,
+        arguments.stack_size,
+    )
+    .unwrap_or_else(|error| {
+        println!("ARMV7: INVALID KERNEL_ARGS STORAGE: {:?}", error);
+        halt();
+    });
+    unsafe {
+        ptr::write(arguments_physical as usize as *mut crate::KernelArgs, arguments);
+    }
+    println!(
+        "ARMV7: KERNEL_ARGS PHYSICAL={:#010X} VIRTUAL={:#010X}",
+        arguments_physical, arguments_virtual
+    );
+
+    if kernel_entry > u32::MAX as u64 {
+        println!("ARMV7: KERNEL ENTRY DOES NOT FIT AARCH32");
         halt();
     }
 
     unsafe {
         crate::armv7_handoff::armv7_lpae_enter(
             kernel_entry as u32,
-            arguments_pointer as u32,
+            arguments_virtual,
             page_table as u64,
         );
     }

@@ -1,46 +1,62 @@
 # 🌈 ARMv7 kernel hand-off ABI
 
-This document freezes the memory contract shared by the Redox bootloader and
-the AArch32 kernel. It is deliberately separate from the boot procedure:
-matching these structures is necessary, but does not by itself configure the
-ARMv7 LPAE translation regime or transfer control to the kernel.
+This document describes the binary and address-translation contract shared by
+`redox-os/bootloader` and `redox-os/kernel`. Matching structure layouts is
+necessary, but it is not sufficient: the producer must also place each object
+where the consumer can address it before and after the kernel installs its own
+LPAE page tables.
 
 ## 🌈 KernelArgs
 
-The bootloader's `KernelArgs` and the kernel's
-`startup::KernelArgs` are both `#[repr(C, packed(8))]`. The structure is
-96 bytes, aligned to 8 bytes, and consists of twelve consecutive `u64`
-fields:
+The bootloader's `KernelArgs` and the kernel's `startup::KernelArgs` are
+both `#[repr(C, packed(8))]`. The structure is 96 bytes, aligned to 8 bytes,
+and consists of twelve consecutive `u64` fields:
 
 | Offset | Field | Meaning |
 | ---: | --- | --- |
-| 0 | `kernel_base` | Physical start of the loaded kernel image |
+| 0 | `kernel_base` | Physical start of the loaded, contiguous kernel image |
 | 8 | `kernel_size` | Size of the loaded kernel image |
-| 16 | `stack_base` | Physical start of the boot stack reservation |
-| 24 | `stack_size` | Size of the boot stack reservation |
+| 16 | `stack_base` | Physical start of the retained boot-stack reservation |
+| 24 | `stack_size` | Size of the boot-stack reservation |
 | 32 | `env_base` | Physical start of the boot environment |
 | 40 | `env_size` | Size of the boot environment |
-| 48 | `hwdesc_base` | Physical start of ACPI RSDP or device tree data |
-| 56 | `hwdesc_size` | Size of the hardware-description data |
+| 48 | `hwdesc_base` | Physical start of the FDT on ARMv7 |
+| 56 | `hwdesc_size` | Exact FDT byte size |
 | 64 | `areas_base` | Physical start of the memory-area array |
-| 72 | `areas_size` | Size in bytes of the memory-area array |
+| 72 | `areas_size` | Initialized memory-area array byte length |
 | 80 | `bootstrap_base` | Physical start of the contiguous bootstrap/initfs image |
-| 88 | `bootstrap_size` | Byte size of the bootstrap/initfs image |
+| 88 | `bootstrap_size` | Byte size of the page-padded bootstrap/initfs image |
 
-On AArch32, `hwdesc_base`/`hwdesc_size` identify the FDT. The field names
-are architecture-neutral; they must not imply that ARM supplies an ACPI RSDP.
+The address/size fields describe physical ranges. The pointer passed in `r0`
+is different: it is a **32-bit kernel virtual address** and must already be
+mapped by the initial LPAE tables.
 
-The address supplied to the kernel must refer to a retained copy whose
-lifetime extends through the kernel's use of the hardware description. The
-current QEMU entry-shim test validates the platform DTB and copies its complete
-blob into page-aligned private storage. The later memory-map/loader integration
-must reserve that retained region and place its destination address and exact
-byte size in `hwdesc_base`/`hwdesc_size`. The test copy is not yet wired into
-the production `KernelArgs` producer.
+### The KernelArgs pointer itself
 
-The bootloader passes a pointer to this structure in `r0` when entering the
-AArch32 kernel's `kstart` symbol. The pointer itself must be valid under the
-initial translation tables.
+The ARMv7 producer stores the 96-byte `KernelArgs` object at the beginning
+of the physical range described by `stack_base`. That range is allocated
+before handoff, remains reserved, and is registered by the kernel as an
+`IdentityMap` region (the kernel's name for a retained direct-map range).
+
+The pointer passed in `r0` is therefore:
+
+```text
+KernelArgs* = stack_base + PHYS_OFFSET
+            = stack_base + 0x80000000
+```
+
+It is **not** the raw physical pointer and must not point to a local variable
+on the bootloader's own linker/assembly stack. The loader image is retained
+for the transition, but the kernel's final page tables do not promise to map
+that loader image. Passing a raw pointer into it can therefore fault when the
+kernel dereferences `r0`.
+
+The bootloader validates that the complete boot-stack reservation fits in the
+kernel's 2 GiB physical direct-map window, that it is large enough for
+`KernelArgs`, and that the resulting virtual pointer fits in AArch32. It
+writes the structure into that reservation before entering the assembly
+transition. The kernel reads it at `kstart` while the direct map is active,
+then retains a local copy for the remainder of startup.
 
 ## 🌈 Memory-area entries
 
@@ -52,7 +68,7 @@ Each `OsMemoryEntry` is a 24-byte, 8-byte-aligned record:
 | 8 | `size` | 8 bytes |
 | 16 | `kind` | 8 bytes |
 
-The shared discriminants are fixed:
+Shared discriminants:
 
 | Value | Kind |
 | ---: | --- |
@@ -62,63 +78,48 @@ The shared discriminants are fixed:
 | 3 | `Reserved` |
 
 The kernel also defines local reservation kinds (`Kernel = 0x100`,
-`Device = 0x101`, and `IdentityMap = 0x102`). Those are not emitted as
-bootloader memory-map kinds.
+`Device = 0x101`, and `IdentityMap = 0x102`). These are created by the
+kernel and are not emitted by the bootloader.
 
-The bootloader's LPAE attribute indices must match the kernel's
-`src/arch/armv7/paging.rs` setup exactly: `MAIR0 = 0x004404FF`, with AttrIndx
-0 = Normal WB/WA, 1 = Device-nGnRE and 2 = Normal non-cacheable. The initial
-TTBR0 regime is LPAE with `TTBCR.EAE = 1` and `TTBCR.T0SZ = 0`. A mismatch
-between descriptor AttrIndx values and MAIR0 would make the page tables mean
-something different to the kernel than to the loader.
+On AArch32 the bootloader's `areas_size` is the number of initialized records
+multiplied by 24, not the full static array capacity. The array itself lives
+inside the reserved loader image and is read before the kernel switches away
+from the loader's transition mappings.
 
-## 🌈 Enforced invariants
+## 🌈 Translation regime and mappings
 
-Compile-time assertions in the bootloader check the structure sizes,
-alignment, every `KernelArgs` field offset, every memory-entry field offset,
-and the shared enum values. The kernel has matching assertions in its M3
-workstream.
+The kernel uses:
 
-These checks prevent silent ABI drift. They do not prove that the boot
-producer has populated every range correctly or that the required LPAE tables,
-translation-register state, cache state, SVC mode and MMIO mappings are valid.
+- 32-bit virtual addresses with LPAE long descriptors;
+- `TTBCR.EAE = 1` and `TTBCR.T0SZ = 0`;
+- `PHYS_OFFSET = 0x80000000`;
+- kernel image window beginning at `0xF0000000`;
+- `MAIR0 = 0x004404FF`, with Attr0 Normal WB/WA, Attr1 Device-nGnRE and Attr2 Normal non-cacheable.
 
-## 🌈 Producer-side preflight validation
+The production loader uses the same MAIR and TTBR0 regime. Its initial tables
+map the loader image for the transition, the kernel's high-half PT_LOAD
+segments, the physical RAM direct-map aliases, and the VirtIO-MMIO and QEMU
+PL011 device ranges. The kernel's own memory bootstrap then constructs its
+page tables and preserves the stack, FDT, environment and bootstrap ranges in
+the direct map.
 
-The ARMv7 preflight validator in `src/arch/armv7.rs` checks the six physical
-address/size pairs before the common producer returns its final `KernelArgs`
-when compiled for AArch32. It rejects missing ranges, misaligned bases,
-arithmetic overflow or ranges extending beyond the 40-bit LPAE address
-envelope. It also requires the memory-map byte length to contain whole
-`OsMemoryEntry` records.
+## 🌈 Enforced invariants and evidence
 
-The production-facing `install_armv7_memory_map()` helper now writes the FDT
-builder's sorted records directly into the same static `AREAS` array referenced
-by `KernelArgs.areas_base`. On AArch32, `areas_size` is the number of
-initialized 24-byte records. The helper requires the caller to retain and
-reserve the FDT copy and every platform-owned range. No production ARMv7
-backend calls it yet.
+Compile-time assertions on both sides check the 96-byte `KernelArgs` layout,
+all twelve field offsets, the 24-byte memory entry layout and shared enum
+values. ARMv7 preflight tests also cover the direct-map address of the
+`KernelArgs` storage, too-small stacks and stacks outside the direct-map
+window.
 
-Host-side unit tests exercise valid and malformed examples without requiring
-an ARM emulator. The 40-bit limit is the architectural LPAE ceiling, not a
-claim that every ARMv7 CPU implements the full range. The new LPAE builder
-still requires CPU feature/PA-width detection before its tables can be used.
+The bootloader CI has two separate QEMU checks:
 
-The preflight does not validate overlap between the six KernelArgs ranges,
-inspect each entry in the production memory map, or prove that the ranges
-remain mapped during the final transition. The separate QEMU smoke continues
-to exercise the FDT-to-map algorithm, but it does not prove that this
-production-facing array reaches the kernel. LPAE programming and final
-handoff remain outstanding.
+1. The standalone entry/FDT/memory-map smoke fixture.
+2. The production integration test: it builds the real kernel ELF, puts it
+   and a minimal initfs fixture into a RedoxFS image, launches the production
+   loader on QEMU `virt`, and requires the kernel-emitted
+   `ARMV7: KMAIN ENTERED` marker. It also requires the kernel's
+   `PAGE TABLE ACTIVE` marker, so reaching `kmain` cannot be confused with
+   merely printing from the bootloader.
 
-## 🌈 Current implementation boundary
-
-The generic bootloader already loads kernel/initfs on its existing
-architectures, but its current architecture dispatch has no production
-AArch32 backend. The ARMv7 work now includes reusable FDT memory-map
-installation, VirtIO-MMIO block I/O plus a read-only RedoxFS adapter, an
-ELF32 PT_LOAD parser/copier and a three-level LPAE table builder. These
-interfaces are not yet called as one boot path. The AArch32 entry/FDT/map
-QEMU test remains an isolated smoke executable; it does not load the real
-kernel or initfs, establish the final MMU/CPU state, or reach `kstart`.
-The branch does not claim a working AArch32 Redox boot.
+This is a single-core QEMU-virt milestone. It does not claim first userspace
+execution, SMP startup, H3 hardware support or Orange Pi One support.

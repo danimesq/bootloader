@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# End-to-end ARMv7 test: production bootloader -> RedoxFS -> real kernel ELF -> kmain.
+# The initfs is a minimal magic-valid fixture because this milestone ends at kmain;
+# first userspace execution is a separate acceptance boundary.
+
+: "${KERNEL_ELF:?Set KERNEL_ELF to the linked ARMv7 kernel.elf}"
+: "${BOOTLOADER_ELF:?Set BOOTLOADER_ELF to the production ARMv7 loader ELF}"
+: "${QEMU:=qemu-system-arm}"
+: "${QEMU_TIMEOUT:=30s}"
+: "${QEMU_LOG:=$PWD/build/armv7-kernel-qemu.log}"
+
+for command in "$QEMU" redoxfs-ar timeout; do
+    command -v "$command" >/dev/null 2>&1 || {
+        echo "ERROR: required command not found: $command" >&2
+        exit 1
+    }
+done
+
+test -s "$KERNEL_ELF"
+test -s "$BOOTLOADER_ELF"
+mkdir -p "$(dirname "$QEMU_LOG")"
+
+work_dir="$(mktemp -d)"
+cleanup() {
+    rm -rf "$work_dir"
+}
+trap cleanup EXIT
+
+root="$work_dir/root"
+disk="$work_dir/redoxfs.img"
+mkdir -p "$root/usr/lib/boot"
+cp "$KERNEL_ELF" "$root/usr/lib/boot/kernel"
+
+# The real kernel validates the initfs magic before creating its bootstrap frame.
+# This tiny fixture is sufficient to reach kmain; it is not a userspace test image.
+printf 'RedoxFtw' > "$root/usr/lib/boot/initfs"
+
+# redoxfs-ar creates a RedoxFS filesystem and archives the supplied directory.
+truncate -s 64M "$disk"
+redoxfs-ar "$disk" "$root"
+
+status=0
+timeout "$QEMU_TIMEOUT" "$QEMU" \
+    -machine virt,secure=off,virtualization=off,highmem=off \
+    -cpu cortex-a7 \
+    -smp 1 -m 128M \
+    -display none -monitor none -serial stdio \
+    -no-reboot -no-shutdown \
+    -drive if=none,format=raw,file="$disk",id=redoxfs \
+    -device virtio-blk-device,drive=redoxfs \
+    -device loader,file="$BOOTLOADER_ELF",cpu-num=0 \
+    >"$QEMU_LOG" 2>&1 || status=$?
+
+cat "$QEMU_LOG"
+
+# QEMU is expected to remain running after the kernel enters its scheduler.
+# A timeout is therefore normal; other non-zero exits indicate emulator failure.
+if [[ "$status" -ne 0 && "$status" -ne 124 ]]; then
+    echo "ERROR: QEMU exited unexpectedly with status $status" >&2
+    exit "$status"
+fi
+
+required_markers=(
+    "ARMV7: PRODUCTION LOADER ENTRY"
+    "ARMV7: HANDOFF READY"
+    "ARMV7: KERNEL_ARGS PHYSICAL="
+    "ARMV7: EARLY UART READY"
+    "ARMV7: PAGE TABLE ACTIVE"
+    "ARMV7: KMAIN ENTERED"
+)
+
+for marker in "${required_markers[@]}"; do
+    if ! grep -Fq "$marker" "$QEMU_LOG"; then
+        echo "ERROR: full-kernel QEMU boot did not emit required marker: $marker" >&2
+        exit 1
+    fi
+done
+
+echo "PASS: the production ARMv7 bootloader handed off to the real kernel and observed ARMV7: KMAIN ENTERED."
