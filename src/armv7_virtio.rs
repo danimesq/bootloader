@@ -50,7 +50,7 @@ const STATUS_FAILED: u32 = 128;
 // console and without the optional bootloader dependencies.
 macro_rules! virtio_log {
     ($($arg:tt)*) => {{
-        #[cfg(feature = "bootloader")]
+        #[cfg(all(feature = "bootloader", target_arch = "arm"))]
         {
             crate::print!($($arg)*);
             crate::print!("\n");
