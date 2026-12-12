@@ -30,6 +30,18 @@ _start:
 
     dsb sy
     isb
+
+    /* Canary immediately below the downward-growing SVC stack. */
+    ldr r0, =__boot_stack_guard
+    ldr r1, =0xA55AA55A
+    str r1, [r0, #0]
+    ldr r1, =0x5AA55AA5
+    str r1, [r0, #4]
+    ldr r1, =0xC33CC33C
+    str r1, [r0, #8]
+    ldr r1, =0x3CC33CC3
+    str r1, [r0, #12]
+
     mov r0, r4
     bl armv7_production_rust_entry
 
@@ -41,10 +53,14 @@ _start:
 
 .section .bss.stack, "aw", %nobits
 .balign 16
+.global __boot_stack_guard
+__boot_stack_guard:
+    /* The SVC stack grows downward; this canary detects crossing its floor. */
+    .space 16
+.balign 16
 .global __boot_stack_bottom
 __boot_stack_bottom:
-    /* RedoxFS metadata headers are 4 KiB stack objects. Keep enough room for
-     * nested filesystem-open and block-I/O frames before the kernel handoff. */
-    .space 65536
+    /* Transactional filesystem reads add nested tree/record frames. */
+    .space 262144
 .global __stack_top
 __stack_top:
