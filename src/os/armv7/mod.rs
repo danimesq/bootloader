@@ -27,7 +27,7 @@ mod macros;
 pub(crate) mod serial;
 
 const PAGE_SIZE: usize = 4096;
-const FDT_CAPACITY: usize = 256 * 1024;
+const FDT_CAPACITY: usize = QEMU_DTB_WINDOW_SIZE as usize;
 const MEMORY_MAP_CAPACITY: usize = 1024;
 const QEMU_DTB_BASE: u64 = 0x4000_0000;
 const QEMU_DTB_WINDOW_SIZE: u64 = 0x0010_0000;
@@ -181,7 +181,14 @@ fn read_fdt_size(source_base: u64) -> Result<usize, &'static str> {
         return Err("FDT magic is absent at the boot-protocol address");
     }
     let size = u32::from_be_bytes(header[4..8].try_into().unwrap()) as usize;
-    if !(40..=FDT_CAPACITY).contains(&size) {
+    println!(
+        "ARMV7: FDT SOURCE={:#010X} TOTALSIZE={:#X} CAPACITY={:#X}",
+        source_base, size, FDT_CAPACITY
+    );
+    if size < 40 {
+        return Err("FDT total size is smaller than the 40-byte header");
+    }
+    if size > FDT_CAPACITY {
         return Err("FDT total size exceeds the retained-buffer capacity");
     }
     Ok(size)
