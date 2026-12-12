@@ -79,8 +79,8 @@ fn check_armv7_boot_stack_guard(stage: &str) {
         };
         let intact = observed == EXPECTED;
         println!(
-            "ARMV7: BOOT STACK GUARD stage={} intact={} words={:08X?}",
-            stage, intact, observed
+            "ARMV7: BOOT STACK GUARD stage={} intact={} words={:08X} {:08X} {:08X} {:08X}",
+            stage, intact, observed[0], observed[1], observed[2], observed[3]
         );
         if !intact {
             panic!("ARMv7 production SVC stack overflowed or its guard was corrupted");
