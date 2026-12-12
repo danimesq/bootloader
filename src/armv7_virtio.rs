@@ -15,7 +15,7 @@ const VIRTIO_DEVICE_BLOCK: u32 = 2;
 const VIRTIO_FEATURE_VERSION_1: u32 = 1;
 const VIRTIO_QUEUE_SIZE: usize = 8;
 const VIRTIO_BLOCK_SECTOR_SIZE: usize = 512;
-const MAX_POLL_ITERATIONS: usize = 1_000_000;
+const MAX_POLL_ITERATIONS: usize = 100_000_000;
 
 const REG_MAGIC_VALUE: usize = 0x000;
 const REG_VERSION: usize = 0x004;
@@ -142,6 +142,9 @@ pub(crate) enum VirtioError {
     InvalidBuffer,
     SectorOutOfRange,
     DeviceTimeout,
+    DeviceFailed,
+    QueueNotDrained { available: u16, used: u16 },
+    InvalidUsedIndex { expected: u16, observed: u16 },
     DeviceRejectedRequest(u8),
     InvalidUsedDescriptor,
     InvalidUsedLength,
@@ -182,7 +185,10 @@ pub(crate) struct VirtioMmioBlock<'a> {
     queue_physical_base: u64,
     queue_size: u16,
     capacity_sectors: u64,
+    available_index: u16,
     used_index: u16,
+    requests_submitted: u32,
+    failed: bool,
 }
 
 impl<'a> VirtioMmioBlock<'a> {
@@ -219,7 +225,10 @@ impl<'a> VirtioMmioBlock<'a> {
             queue_physical_base,
             queue_size: 0,
             capacity_sectors: 0,
+            available_index: 0,
             used_index: 0,
+            requests_submitted: 0,
+            failed: false,
         };
 
         if device.read_reg(REG_MAGIC_VALUE) != VIRTIO_MAGIC {
@@ -323,6 +332,9 @@ impl<'a> VirtioMmioBlock<'a> {
         destination: &mut [u8],
         destination_physical_address: u64,
     ) -> Result<(), VirtioError> {
+        if self.failed {
+            return Err(VirtioError::DeviceFailed);
+        }
         validate_dma_buffer(destination.len(), destination_physical_address)?;
 
         let sectors = (destination.len() / VIRTIO_BLOCK_SECTOR_SIZE) as u64;
@@ -331,7 +343,25 @@ impl<'a> VirtioMmioBlock<'a> {
             .filter(|end| *end <= self.capacity_sectors)
             .ok_or(VirtioError::SectorOutOfRange)?;
         let _ = last_sector;
-        let current_available_index = u16::from_le(self.queue.available_index);
+
+        // This transport deliberately has one outstanding request. A timeout
+        // must never let the next call overwrite descriptors or buffers that
+        // the device may still be using.
+        let outstanding = self.available_index.wrapping_sub(self.used_index);
+        if outstanding != 0 {
+            println!(
+                "ARMV7: VQ NOT DRAINED avail={} used={} outstanding={}",
+                self.available_index, self.used_index, outstanding
+            );
+            self.reset_after_dma_timeout();
+            return Err(VirtioError::QueueNotDrained {
+                available: self.available_index,
+                used: self.used_index,
+            });
+        }
+
+        let sequence = self.requests_submitted;
+        let current_available_index = self.available_index;
         let slot = current_available_index % self.queue_size;
         let header_physical = self.queue_physical_base
             + core::mem::offset_of!(VirtioQueueMemory, request_header) as u64;
@@ -363,39 +393,81 @@ impl<'a> VirtioMmioBlock<'a> {
             next: 0,
         };
 
+        // Publish the descriptor chain and avail-ring head before publishing
+        // avail.idx. The second barrier orders the index before QUEUE_NOTIFY.
         let available_ring_pointer = ptr::addr_of_mut!(self.queue.available_ring)
             .cast::<u16>()
             .wrapping_add(slot as usize);
         unsafe {
             ptr::write_volatile(available_ring_pointer, 0);
         }
-        let next_available_index = current_available_index.wrapping_add(1).to_le();
-        self.queue.available_index = next_available_index;
+        dma_publish_barrier();
+
+        let next_available_index = current_available_index.wrapping_add(1);
         unsafe {
             ptr::write_volatile(
                 ptr::addr_of_mut!(self.queue.available_index),
-                next_available_index,
+                next_available_index.to_le(),
             );
         }
+        self.available_index = next_available_index;
         dma_publish_barrier();
         self.write_reg(REG_QUEUE_NOTIFY, 0);
+        self.requests_submitted = self.requests_submitted.wrapping_add(1);
 
-        let mut completed = false;
+        if sequence < 16 {
+            println!(
+                "ARMV7: VQ SUBMIT seq={} avail={} used={} head=0 sector={} bytes={}",
+                sequence,
+                self.available_index,
+                self.used_index,
+                first_sector,
+                destination.len()
+            );
+        }
+
+        let mut completed_index = None;
         for _ in 0..MAX_POLL_ITERATIONS {
-            let used_index = unsafe { ptr::read_volatile(ptr::addr_of!(self.queue.used_index)) };
-            if u16::from_le(used_index) != self.used_index {
-                completed = true;
-                self.used_index = u16::from_le(used_index);
+            let used_index =
+                unsafe { ptr::read_volatile(ptr::addr_of!(self.queue.used_index)) };
+            let observed = u16::from_le(used_index);
+            let completed = observed.wrapping_sub(self.used_index);
+            if completed == 1 {
+                completed_index = Some(observed);
                 break;
+            }
+            if completed != 0 {
+                println!(
+                    "ARMV7: VQ INVALID USED INDEX seq={} expected={} observed={} avail={}",
+                    sequence, self.available_index, observed, self.available_index
+                );
+                self.reset_after_dma_timeout();
+                return Err(VirtioError::InvalidUsedIndex {
+                    expected: self.available_index,
+                    observed,
+                });
             }
             core::hint::spin_loop();
         }
-        if !completed {
+
+        let Some(completed_index) = completed_index else {
+            let observed_used = unsafe {
+                u16::from_le(ptr::read_volatile(ptr::addr_of!(self.queue.used_index)))
+            };
+            println!(
+                "ARMV7: VQ TIMEOUT seq={} avail={} used={} observed_used={} device_status={:#X}",
+                sequence,
+                self.available_index,
+                self.used_index,
+                observed_used,
+                self.read_reg(REG_STATUS)
+            );
+            self.reset_after_dma_timeout();
             return Err(VirtioError::DeviceTimeout);
-        }
+        };
 
         dma_consume_barrier();
-        let used_slot = self.used_index.wrapping_sub(1) % self.queue_size;
+        let used_slot = self.used_index % self.queue_size;
         let used = unsafe {
             ptr::read_volatile(
                 ptr::addr_of!(self.queue.used_ring)
@@ -403,15 +475,30 @@ impl<'a> VirtioMmioBlock<'a> {
                     .add(used_slot as usize),
             )
         };
-        if u32::from_le(used.id) != 0 {
-            return Err(VirtioError::InvalidUsedDescriptor);
-        }
+        self.used_index = completed_index;
+
         let interrupt_status = self.read_reg(REG_INTERRUPT_STATUS);
         if interrupt_status != 0 {
             self.write_reg(REG_INTERRUPT_ACK, interrupt_status);
         }
 
         let status = unsafe { ptr::read_volatile(ptr::addr_of!(self.queue.request_status)) };
+        if sequence < 16 {
+            println!(
+                "ARMV7: VQ COMPLETE seq={} avail={} used={} slot={} id={} len={} status={}",
+                sequence,
+                self.available_index,
+                self.used_index,
+                used_slot,
+                u32::from_le(used.id),
+                u32::from_le(used.length),
+                status
+            );
+        }
+
+        if u32::from_le(used.id) != 0 {
+            return Err(VirtioError::InvalidUsedDescriptor);
+        }
         if status != 0 {
             return Err(VirtioError::DeviceRejectedRequest(status));
         }
@@ -419,6 +506,26 @@ impl<'a> VirtioMmioBlock<'a> {
             return Err(VirtioError::InvalidUsedLength);
         }
         Ok(())
+    }
+
+    /// Reset the transport before returning from a request that may still be
+    /// using caller-owned DMA memory. If reset cannot be observed, halt rather
+    /// than returning while the device could still write into a dead buffer.
+    fn reset_after_dma_timeout(&mut self) {
+        self.write_reg(REG_STATUS, 0);
+        for _ in 0..MAX_POLL_ITERATIONS {
+            if self.read_reg(REG_STATUS) == 0 {
+                self.failed = true;
+                println!("ARMV7: VQ RESET COMPLETE; DMA QUEUE DISABLED");
+                return;
+            }
+            core::hint::spin_loop();
+        }
+
+        println!("ARMV7: VQ RESET DID NOT COMPLETE; HALTING TO PROTECT DMA BUFFER");
+        loop {
+            core::hint::spin_loop();
+        }
     }
 
     fn read_capacity(&self) -> Result<u64, VirtioError> {
