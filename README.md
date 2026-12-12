@@ -2,6 +2,10 @@
 
 Redox OS Bootloader
 
+## Documentation
+
+- [RedoxFS 0.9+ migration plan](docs/REDOXFS-0.9-MIGRATION-PLAN.md): planned async disk-adapter migration across BIOS, x86_64 UEFI, AArch64, RISC-V, and ARMv7. The current ARMv7 kmain bring-up intentionally remains on RedoxFS 0.8.
+
 ## Requirements
 
 These software needs to be available on the PATH at build time:
