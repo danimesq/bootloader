@@ -451,10 +451,7 @@ impl<'a> VirtioMmioBlock<'a> {
             ptr::write_volatile(available_ring_pointer, 0);
         }
         dma_publish_barrier();
-        virtio_log!(
-            "ARMV7: VQ READ AVAIL HEAD PUBLISHED slot={} head=0",
-            slot
-        );
+        virtio_log!("ARMV7: VQ READ AVAIL HEAD PUBLISHED slot={} head=0", slot);
 
         let next_available_index = current_available_index.wrapping_add(1);
         unsafe {
