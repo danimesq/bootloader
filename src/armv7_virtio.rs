@@ -428,8 +428,7 @@ impl<'a> VirtioMmioBlock<'a> {
 
         let mut completed_index = None;
         for _ in 0..MAX_POLL_ITERATIONS {
-            let used_index =
-                unsafe { ptr::read_volatile(ptr::addr_of!(self.queue.used_index)) };
+            let used_index = unsafe { ptr::read_volatile(ptr::addr_of!(self.queue.used_index)) };
             let observed = u16::from_le(used_index);
             let completed = observed.wrapping_sub(self.used_index);
             if completed == 1 {
@@ -451,9 +450,8 @@ impl<'a> VirtioMmioBlock<'a> {
         }
 
         let Some(completed_index) = completed_index else {
-            let observed_used = unsafe {
-                u16::from_le(ptr::read_volatile(ptr::addr_of!(self.queue.used_index)))
-            };
+            let observed_used =
+                unsafe { u16::from_le(ptr::read_volatile(ptr::addr_of!(self.queue.used_index))) };
             println!(
                 "ARMV7: VQ TIMEOUT seq={} avail={} used={} observed_used={} device_status={:#X}",
                 sequence,
