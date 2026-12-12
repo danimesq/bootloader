@@ -360,7 +360,9 @@ impl<'a> VirtioMmioBlock<'a> {
         if outstanding != 0 {
             virtio_log!(
                 "ARMV7: VQ NOT DRAINED avail={} used={} outstanding={}",
-                self.available_index, self.used_index, outstanding
+                self.available_index,
+                self.used_index,
+                outstanding
             );
             self.reset_after_dma_timeout();
             return Err(VirtioError::QueueNotDrained {
@@ -447,7 +449,10 @@ impl<'a> VirtioMmioBlock<'a> {
             if completed != 0 {
                 virtio_log!(
                     "ARMV7: VQ INVALID USED INDEX seq={} expected={} observed={} avail={}",
-                    sequence, self.available_index, observed, self.available_index
+                    sequence,
+                    self.available_index,
+                    observed,
+                    self.available_index
                 );
                 self.reset_after_dma_timeout();
                 return Err(VirtioError::InvalidUsedIndex {
