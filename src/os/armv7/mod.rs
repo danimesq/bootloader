@@ -400,12 +400,28 @@ impl Os for OsArmv7 {
     ) -> syscall::Result<redoxfs::FileSystem<Self::D>> {
         let queue_pointer = unsafe { ptr::addr_of_mut!(VIRTIO_QUEUE) };
         let queue = unsafe { &mut *queue_pointer };
-        let device = unsafe {
+        println!("ARMV7: FILESYSTEM VIRTIO ATTACH BEGIN");
+        let device = match unsafe {
             VirtioMmioBlock::attach(self.virtio_mmio.base as usize, queue, queue_pointer as u64)
-        }
-        .map_err(|_| Error::new(EIO))?;
+        } {
+            Ok(device) => device,
+            Err(error) => {
+                println!("ARMV7: FILESYSTEM VIRTIO ATTACH FAILED: {:?}", error);
+                return Err(Error::new(EIO));
+            }
+        };
+        println!(
+            "ARMV7: FILESYSTEM VIRTIO ATTACH OK CAPACITY={}",
+            device.capacity_sectors()
+        );
         let disk = RedoxFsVirtioDisk::new(device, identity_dma_buffer);
-        redoxfs::FileSystem::open(disk, password_opt, Some(0), false)
+        println!("ARMV7: FILESYSTEM REDOXFS OPEN BEGIN");
+        let result = redoxfs::FileSystem::open(disk, password_opt, Some(0), false);
+        println!(
+            "ARMV7: FILESYSTEM REDOXFS OPEN RETURNED ok={}",
+            result.is_ok()
+        );
+        result
     }
 
     fn hwdesc(&self) -> OsHwDesc {
