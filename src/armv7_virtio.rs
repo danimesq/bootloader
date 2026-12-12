@@ -366,10 +366,17 @@ impl<'a> VirtioMmioBlock<'a> {
         destination: &mut [u8],
         destination_physical_address: u64,
     ) -> Result<(), VirtioError> {
+        virtio_log!(
+            "ARMV7: VQ READ BEGIN sector={} bytes={} dma={:#X}",
+            first_sector,
+            destination.len(),
+            destination_physical_address
+        );
         if self.failed {
             return Err(VirtioError::DeviceFailed);
         }
         validate_dma_buffer(destination.len(), destination_physical_address)?;
+        virtio_log!("ARMV7: VQ READ DMA BUFFER VALID");
 
         let sectors = (destination.len() / VIRTIO_BLOCK_SECTOR_SIZE) as u64;
         let last_sector = first_sector
@@ -428,6 +435,12 @@ impl<'a> VirtioMmioBlock<'a> {
             flags: DESC_F_WRITE.to_le(),
             next: 0,
         };
+        virtio_log!(
+            "ARMV7: VQ READ DESCRIPTORS READY header={:#X} data={:#X} status={:#X}",
+            header_physical,
+            destination_physical_address,
+            status_physical
+        );
 
         // Publish the descriptor chain and avail-ring head before publishing
         // avail.idx. The second barrier orders the index before QUEUE_NOTIFY.
@@ -438,6 +451,10 @@ impl<'a> VirtioMmioBlock<'a> {
             ptr::write_volatile(available_ring_pointer, 0);
         }
         dma_publish_barrier();
+        virtio_log!(
+            "ARMV7: VQ READ AVAIL HEAD PUBLISHED slot={} head=0",
+            slot
+        );
 
         let next_available_index = current_available_index.wrapping_add(1);
         unsafe {
@@ -448,7 +465,13 @@ impl<'a> VirtioMmioBlock<'a> {
         }
         self.available_index = next_available_index;
         dma_publish_barrier();
+        virtio_log!(
+            "ARMV7: VQ READ NOTIFY BEGIN avail={} used={}",
+            self.available_index,
+            self.used_index
+        );
         self.write_reg(REG_QUEUE_NOTIFY, 0);
+        virtio_log!("ARMV7: VQ READ NOTIFY RETURNED");
         self.requests_submitted = self.requests_submitted.wrapping_add(1);
 
         if sequence < 16 {
@@ -655,15 +678,29 @@ impl<'a> RedoxFsVirtioDisk<'a> {
 #[cfg(feature = "bootloader")]
 impl redoxfs::Disk for RedoxFsVirtioDisk<'_> {
     unsafe fn read_at(&mut self, block: u64, buffer: &mut [u8]) -> syscall::Result<usize> {
+        virtio_log!(
+            "ARMV7: REDOXFS DISK READ BEGIN block={} bytes={}",
+            block,
+            buffer.len()
+        );
         let sectors_per_fs_block = redoxfs::BLOCK_SIZE / VIRTIO_BLOCK_SECTOR_SIZE as u64;
         let first_sector = block
             .checked_mul(sectors_per_fs_block)
             .ok_or_else(|| syscall::Error::new(syscall::EIO))?;
         let physical_address = (self.buffer_physical_address)(buffer.as_ptr(), buffer.len())
             .ok_or_else(|| syscall::Error::new(syscall::EIO))?;
+        virtio_log!(
+            "ARMV7: REDOXFS DISK READ DMA TRANSLATED={:#X} sector={}",
+            physical_address,
+            first_sector
+        );
         self.device
             .read_sectors(first_sector, buffer, physical_address)
-            .map_err(|_| syscall::Error::new(syscall::EIO))?;
+            .map_err(|error| {
+                virtio_log!("ARMV7: REDOXFS DISK READ FAILED: {:?}", error);
+                syscall::Error::new(syscall::EIO)
+            })?;
+        virtio_log!("ARMV7: REDOXFS DISK READ COMPLETE block={}", block);
         Ok(buffer.len())
     }
 
