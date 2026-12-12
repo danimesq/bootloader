@@ -21,6 +21,8 @@ The maintained RedoxFS 0.9.1 source exposes an asynchronous disk contract:
 - `trait-variant` generates a `Send`-capable trait variant;
 - `size()` reports disk size in **bytes**.
 
+The `size()` unit is **not** a 0.8-to-0.9 change: RedoxFS 0.8 already documents and expects the size in bytes. During the current ARMv7 bring-up, the bootloader's VirtIO adapter incorrectly returned a count of 4 KiB filesystem blocks. That adapter bug was corrected in the ARMv7 branch by converting VirtIO's 512-byte sector capacity to bytes and adding a regression test. Keep this correction separate from the future async API migration.
+
 The reviewed 0.9.1 source still declares on-disk `VERSION = 8`. Crate version 0.9.1 is not filesystem-format version 9. Do not change the on-disk format as an incidental part of this API migration.
 
 ## Migration scope
