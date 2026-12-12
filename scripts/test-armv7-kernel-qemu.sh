@@ -8,7 +8,9 @@ set -euo pipefail
 : "${KERNEL_ELF:?Set KERNEL_ELF to the linked ARMv7 kernel.elf}"
 : "${BOOTLOADER_ELF:?Set BOOTLOADER_ELF to the production ARMv7 loader ELF}"
 : "${QEMU:=qemu-system-arm}"
-: "${QEMU_TIMEOUT:=30s}"
+# Allow the complete kernel's initial LPAE remap and startup path to run
+# under QEMU, including the first real KMAIN handoff.
+: "${QEMU_TIMEOUT:=60s}"
 : "${QEMU_LOG:=$PWD/build/armv7-kernel-qemu.log}"
 
 for command in "$QEMU" redoxfs-ar timeout; do
