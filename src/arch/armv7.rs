@@ -84,7 +84,9 @@ pub(crate) fn kernel_args_virtual_address(
 ) -> Result<u32, HandoffValidationError> {
     let args_size = size_of::<KernelArgs>() as u64;
     if stack_size < args_size {
-        return Err(HandoffValidationError::MissingRange("KernelArgs storage in boot stack"));
+        return Err(HandoffValidationError::MissingRange(
+            "KernelArgs storage in boot stack",
+        ));
     }
     validate_region(
         "KernelArgs storage",
@@ -110,9 +112,8 @@ pub(crate) fn kernel_args_virtual_address(
         .ok_or(HandoffValidationError::PhysicalRangeOutOfBounds(
             "KernelArgs virtual pointer",
         ))?;
-    u32::try_from(virtual_address).map_err(|_| {
-        HandoffValidationError::PhysicalRangeOutOfBounds("KernelArgs virtual pointer")
-    })
+    u32::try_from(virtual_address)
+        .map_err(|_| HandoffValidationError::PhysicalRangeOutOfBounds("KernelArgs virtual pointer"))
 }
 
 /// Validate the physical ranges consumed by the ARMv7 entry path. The stack

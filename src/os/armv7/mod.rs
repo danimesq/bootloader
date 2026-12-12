@@ -475,16 +475,17 @@ pub(crate) fn boot(fdt_argument: u32) -> ! {
     // reserved boot-stack allocation; the kernel maps that range at
     // PHYS_OFFSET + PA and therefore can safely dereference this virtual alias.
     let arguments_physical = arguments.stack_base;
-    let arguments_virtual = crate::arch::armv7::kernel_args_virtual_address(
-        arguments.stack_base,
-        arguments.stack_size,
-    )
-    .unwrap_or_else(|error| {
-        println!("ARMV7: INVALID KERNEL_ARGS STORAGE: {:?}", error);
-        halt();
-    });
+    let arguments_virtual =
+        crate::arch::armv7::kernel_args_virtual_address(arguments.stack_base, arguments.stack_size)
+            .unwrap_or_else(|error| {
+                println!("ARMV7: INVALID KERNEL_ARGS STORAGE: {:?}", error);
+                halt();
+            });
     unsafe {
-        ptr::write(arguments_physical as usize as *mut crate::KernelArgs, arguments);
+        ptr::write(
+            arguments_physical as usize as *mut crate::KernelArgs,
+            arguments,
+        );
     }
     println!(
         "ARMV7: KERNEL_ARGS PHYSICAL={:#010X} VIRTUAL={:#010X}",
