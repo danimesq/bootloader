@@ -45,12 +45,16 @@ const STATUS_DRIVER_OK: u32 = 4;
 const STATUS_FEATURES_OK: u32 = 8;
 const STATUS_FAILED: u32 = 128;
 
-// Logging is available in the production bootloader, but the standalone
-// entry-shim deliberately builds this module without default features.
+// The production loader has a direct PL011 print macro. Keep this
+// feature-gated because the standalone entry shim builds without the OS
+// console and without the optional bootloader dependencies.
 macro_rules! virtio_log {
     ($($arg:tt)*) => {{
         #[cfg(feature = "bootloader")]
-        log::info!($($arg)*);
+        {
+            crate::print!($($arg)*);
+            crate::print!("\\n");
+        }
     }};
 }
 
