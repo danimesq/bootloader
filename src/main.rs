@@ -54,8 +54,48 @@ mod serial_16550;
 core::arch::global_asm!(include_str!("../asm/armv7/production-entry.S"));
 
 #[cfg(target_arch = "arm")]
+unsafe extern "C" {
+    static __boot_stack_guard: u32;
+}
+
+/// Check the canary below the downward-growing ARMv7 SVC stack.
+fn check_armv7_boot_stack_guard(stage: &str) {
+    #[cfg(target_arch = "arm")]
+    {
+        const EXPECTED: [u32; 4] = [
+            0xA55A_A55A,
+            0x5AA5_5AA5,
+            0xC33C_C33C,
+            0x3CC3_3CC3,
+        ];
+        let guard = ptr::addr_of!(__boot_stack_guard);
+        let observed = unsafe {
+            [
+                ptr::read_volatile(guard),
+                ptr::read_volatile(guard.add(1)),
+                ptr::read_volatile(guard.add(2)),
+                ptr::read_volatile(guard.add(3)),
+            ]
+        };
+        let intact = observed == EXPECTED;
+        println!(
+            "ARMV7: BOOT STACK GUARD stage={} intact={} words={:08X?}",
+            stage, intact, observed
+        );
+        if !intact {
+            panic!("ARMv7 production SVC stack overflowed or its guard was corrupted");
+        }
+    }
+    #[cfg(not(target_arch = "arm"))]
+    {
+        let _ = stage;
+    }
+}
+
+#[cfg(target_arch = "arm")]
 #[unsafe(no_mangle)]
 pub extern "C" fn armv7_production_rust_entry(fdt_argument: u32) -> ! {
+    check_armv7_boot_stack_guard("rust-entry");
     os::armv7::boot(fdt_argument)
 }
 
@@ -465,8 +505,12 @@ fn load_to_memory<O: Os>(
             );
         }
         let node = node.unwrap();
+        check_armv7_boot_stack_guard("path-resolved");
+        println!("ARMV7: LOAD FILE PATH RESOLVED {}", path);
 
         let size = node.data().size();
+        println!("ARMV7: LOAD FILE NODE SIZE path={} bytes={}", path, size);
+        check_armv7_boot_stack_guard("node-size");
 
         print!("{}: 0/{} MiB", path, size / MIBI as u64);
 
@@ -474,16 +518,31 @@ fn load_to_memory<O: Os>(
         if ptr.is_null() {
             panic!("Failed to allocate memory for {}", path);
         }
+        check_armv7_boot_stack_guard("file-buffer-allocated");
+        println!(
+            "ARMV7: LOAD FILE BUFFER path={} address={:#X} bytes={}",
+            path, ptr as usize, size
+        );
 
         let slice = unsafe { slice::from_raw_parts_mut(ptr, size as usize) };
 
         let mut i = 0;
         for chunk in slice.chunks_mut(MIBI) {
             print!("\r{}: {}/{} MiB", path, i / MIBI as u64, size / MIBI as u64);
-            i += tx
+            check_armv7_boot_stack_guard("before-read-node-inner");
+            println!(
+                "ARMV7: LOAD FILE READ BEGIN path={} offset={} bytes={}",
+                path, i, chunk.len()
+            );
+            let read = tx
                 .read_node_inner(&node, i, chunk)
-                .unwrap_or_else(|err| panic!("Failed to read `{}` file: {}", path, err))
-                as u64;
+                .unwrap_or_else(|err| panic!("Failed to read `{}` file: {}", path, err));
+            println!(
+                "ARMV7: LOAD FILE READ RETURNED path={} offset={} bytes={}",
+                path, i, read
+            );
+            check_armv7_boot_stack_guard("after-read-node-inner");
+            i += read as u64;
         }
         println!("\r{}: {}/{} MiB", path, i / MIBI as u64, size / MIBI as u64);
 
