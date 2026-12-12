@@ -43,6 +43,8 @@ _start:
 .balign 16
 .global __boot_stack_bottom
 __boot_stack_bottom:
-    .space 16384
+    /* RedoxFS metadata headers are 4 KiB stack objects. Keep enough room for
+     * nested filesystem-open and block-I/O frames before the kernel handoff. */
+    .space 65536
 .global __stack_top
 __stack_top:
