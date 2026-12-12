@@ -254,8 +254,10 @@ impl<'a> VirtioMmioBlock<'a> {
             return Err(VirtioError::NotBlockDevice);
         }
 
+        virtio_log!("ARMV7: VQ ATTACH STATUS RESET BEGIN");
         device.write_reg(REG_STATUS, 0);
         device.wait_for_status(0)?;
+        virtio_log!("ARMV7: VQ ATTACH STATUS RESET DONE");
         device.write_reg(REG_STATUS, STATUS_ACKNOWLEDGE);
         device.write_reg(REG_STATUS, STATUS_ACKNOWLEDGE | STATUS_DRIVER);
 
@@ -272,6 +274,7 @@ impl<'a> VirtioMmioBlock<'a> {
         device.write_reg(REG_DRIVER_FEATURES, 0);
         device.write_reg(REG_DRIVER_FEATURES_SEL, 1);
         device.write_reg(REG_DRIVER_FEATURES, VIRTIO_FEATURE_VERSION_1);
+        virtio_log!("ARMV7: VQ ATTACH VERSION_1 OFFERED={:#X}", feature_high);
         device.write_reg(
             REG_STATUS,
             STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK,
@@ -303,6 +306,11 @@ impl<'a> VirtioMmioBlock<'a> {
             return Err(VirtioError::QueueUnavailable);
         }
         device.queue_size = selected_size as u16;
+        virtio_log!(
+            "ARMV7: VQ ATTACH QUEUE MAX={} SELECTED={}",
+            max_size,
+            selected_size
+        );
         device.write_reg(REG_QUEUE_NUM, selected_size as u32);
 
         let descriptor_address = queue_physical_base;
@@ -314,13 +322,24 @@ impl<'a> VirtioMmioBlock<'a> {
         device.write_address(REG_QUEUE_DESC_LOW, descriptor_address);
         device.write_address(REG_QUEUE_DRIVER_LOW, available_address);
         device.write_address(REG_QUEUE_DEVICE_LOW, used_address);
+        virtio_log!(
+            "ARMV7: VQ ATTACH QUEUE ADDRESSES desc={:#X} avail={:#X} used={:#X}",
+            descriptor_address,
+            available_address,
+            used_address
+        );
         device.write_reg(REG_QUEUE_READY, 1);
         if device.read_reg(REG_QUEUE_READY) != 1 {
             device.fail_device();
             return Err(VirtioError::QueueUnavailable);
         }
 
+        virtio_log!("ARMV7: VQ ATTACH CAPACITY READ BEGIN");
         device.capacity_sectors = device.read_capacity()?;
+        virtio_log!(
+            "ARMV7: VQ ATTACH CAPACITY SECTORS={}",
+            device.capacity_sectors
+        );
         if device.capacity_sectors == 0 {
             device.fail_device();
             return Err(VirtioError::InvalidCapacity);
@@ -330,7 +349,9 @@ impl<'a> VirtioMmioBlock<'a> {
             REG_STATUS,
             STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK | STATUS_DRIVER_OK,
         );
+        virtio_log!("ARMV7: VQ ATTACH DRIVER_OK WAIT");
         device.wait_for_driver_ok()?;
+        virtio_log!("ARMV7: VQ ATTACH COMPLETE");
         Ok(device)
     }
 
