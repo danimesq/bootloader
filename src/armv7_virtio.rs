@@ -53,7 +53,7 @@ macro_rules! virtio_log {
         #[cfg(feature = "bootloader")]
         {
             crate::print!($($arg)*);
-            crate::print!("\\n");
+            crate::print!("\n");
         }
     }};
 }
