@@ -15,7 +15,7 @@ const VIRTIO_DEVICE_BLOCK: u32 = 2;
 const VIRTIO_FEATURE_VERSION_1: u32 = 1;
 const VIRTIO_QUEUE_SIZE: usize = 8;
 const VIRTIO_BLOCK_SECTOR_SIZE: usize = 512;
-const MAX_POLL_ITERATIONS: usize = 100_000_000;
+const MAX_POLL_ITERATIONS: usize = 1_000_000;
 
 const REG_MAGIC_VALUE: usize = 0x000;
 const REG_VERSION: usize = 0x004;
@@ -44,6 +44,15 @@ const STATUS_DRIVER: u32 = 2;
 const STATUS_DRIVER_OK: u32 = 4;
 const STATUS_FEATURES_OK: u32 = 8;
 const STATUS_FAILED: u32 = 128;
+
+// Logging is available in the production bootloader, but the standalone
+// entry-shim deliberately builds this module without default features.
+macro_rules! virtio_log {
+    ($($arg:tt)*) => {{
+        #[cfg(feature = "bootloader")]
+        log::info!($($arg)*);
+    }};
+}
 
 const DESC_F_NEXT: u16 = 1;
 const DESC_F_WRITE: u16 = 2;
@@ -349,7 +358,7 @@ impl<'a> VirtioMmioBlock<'a> {
         // the device may still be using.
         let outstanding = self.available_index.wrapping_sub(self.used_index);
         if outstanding != 0 {
-            println!(
+            virtio_log!(
                 "ARMV7: VQ NOT DRAINED avail={} used={} outstanding={}",
                 self.available_index, self.used_index, outstanding
             );
@@ -416,7 +425,7 @@ impl<'a> VirtioMmioBlock<'a> {
         self.requests_submitted = self.requests_submitted.wrapping_add(1);
 
         if sequence < 16 {
-            println!(
+            virtio_log!(
                 "ARMV7: VQ SUBMIT seq={} avail={} used={} head=0 sector={} bytes={}",
                 sequence,
                 self.available_index,
@@ -436,7 +445,7 @@ impl<'a> VirtioMmioBlock<'a> {
                 break;
             }
             if completed != 0 {
-                println!(
+                virtio_log!(
                     "ARMV7: VQ INVALID USED INDEX seq={} expected={} observed={} avail={}",
                     sequence, self.available_index, observed, self.available_index
                 );
@@ -452,7 +461,7 @@ impl<'a> VirtioMmioBlock<'a> {
         let Some(completed_index) = completed_index else {
             let observed_used =
                 unsafe { u16::from_le(ptr::read_volatile(ptr::addr_of!(self.queue.used_index))) };
-            println!(
+            virtio_log!(
                 "ARMV7: VQ TIMEOUT seq={} avail={} used={} observed_used={} device_status={:#X}",
                 sequence,
                 self.available_index,
@@ -482,7 +491,7 @@ impl<'a> VirtioMmioBlock<'a> {
 
         let status = unsafe { ptr::read_volatile(ptr::addr_of!(self.queue.request_status)) };
         if sequence < 16 {
-            println!(
+            virtio_log!(
                 "ARMV7: VQ COMPLETE seq={} avail={} used={} slot={} id={} len={} status={}",
                 sequence,
                 self.available_index,
@@ -514,13 +523,13 @@ impl<'a> VirtioMmioBlock<'a> {
         for _ in 0..MAX_POLL_ITERATIONS {
             if self.read_reg(REG_STATUS) == 0 {
                 self.failed = true;
-                println!("ARMV7: VQ RESET COMPLETE; DMA QUEUE DISABLED");
+                virtio_log!("ARMV7: VQ RESET COMPLETE; DMA QUEUE DISABLED");
                 return;
             }
             core::hint::spin_loop();
         }
 
-        println!("ARMV7: VQ RESET DID NOT COMPLETE; HALTING TO PROTECT DMA BUFFER");
+        virtio_log!("ARMV7: VQ RESET DID NOT COMPLETE; HALTING TO PROTECT DMA BUFFER");
         loop {
             core::hint::spin_loop();
         }
