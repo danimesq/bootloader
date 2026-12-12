@@ -62,12 +62,7 @@ unsafe extern "C" {
 fn check_armv7_boot_stack_guard(stage: &str) {
     #[cfg(target_arch = "arm")]
     {
-        const EXPECTED: [u32; 4] = [
-            0xA55A_A55A,
-            0x5AA5_5AA5,
-            0xC33C_C33C,
-            0x3CC3_3CC3,
-        ];
+        const EXPECTED: [u32; 4] = [0xA55A_A55A, 0x5AA5_5AA5, 0xC33C_C33C, 0x3CC3_3CC3];
         let guard = ptr::addr_of!(__boot_stack_guard);
         let observed = unsafe {
             [
@@ -532,7 +527,9 @@ fn load_to_memory<O: Os>(
             check_armv7_boot_stack_guard("before-read-node-inner");
             println!(
                 "ARMV7: LOAD FILE READ BEGIN path={} offset={} bytes={}",
-                path, i, chunk.len()
+                path,
+                i,
+                chunk.len()
             );
             let read = tx
                 .read_node_inner(&node, i, chunk)
