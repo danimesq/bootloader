@@ -75,13 +75,13 @@ Audit `pollster`, `libc`, and other dependencies/features for firmware and no_st
 
 Use this order unless test evidence justifies another sequence:
 
-1. retain the already-working reference backend and create focused adapter tests;
-2. migrate x86_64 BIOS/UEFI and preserve existing boot coverage;
-3. migrate AArch64 UEFI and validate a real kernel handoff;
-4. migrate RISC-V UEFI and validate a real kernel handoff;
-5. complete ARMv7 using the now-stable async interface and its own runtime/target tests.
+1. establish x86_64 BIOS/UEFI as a reference backend and create focused adapter tests;
+2. migrate ARMv7 using the validated 0.9+ core, then prove the ARMv7 boot path and persistent filesystem behavior with the async adapter;
+3. migrate AArch64 UEFI and validate its real kernel handoff and filesystem path;
+4. migrate RISC-V UEFI and validate its real kernel handoff and filesystem path;
+5. rerun the x86_64 BIOS/UEFI regression matrix and the complete cross-architecture CI matrix.
 
-The ARMv7 implementation must not be used as a reason to weaken or remove other architecture coverage.
+This puts the newly supported ARMv7 target first in the post-bring-up migration sequence, then advances AArch64 and RISC-V as required by the Rdux multi-architecture roadmap. The ARMv7 implementation must not be used as a reason to weaken or remove other architecture coverage.
 
 ## Acceptance criteria
 
