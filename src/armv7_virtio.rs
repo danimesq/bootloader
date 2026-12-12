@@ -637,6 +637,14 @@ impl<'a> VirtioMmioBlock<'a> {
     }
 }
 
+/// Convert the VirtIO capacity register (512-byte sectors) to bytes.
+///
+/// RedoxFS 0.8 and 0.9+ both define Disk::size() in bytes. Keep this
+/// conversion separate from filesystem-block addressing used by read_at().
+fn disk_capacity_bytes(capacity_sectors: u64) -> Option<u64> {
+    capacity_sectors.checked_mul(VIRTIO_BLOCK_SECTOR_SIZE as u64)
+}
+
 /// Validate a DMA buffer according to VirtIO's byte-addressed descriptor
 /// contract. Sector-sized transfers need not start on a sector boundary.
 fn validate_dma_buffer(length: usize, physical_address: u64) -> Result<(), VirtioError> {
@@ -706,12 +714,8 @@ impl redoxfs::Disk for RedoxFsVirtioDisk<'_> {
     }
 
     fn size(&mut self) -> syscall::Result<u64> {
-        let bytes = self
-            .device
-            .capacity_sectors()
-            .checked_mul(VIRTIO_BLOCK_SECTOR_SIZE as u64)
-            .ok_or_else(|| syscall::Error::new(syscall::EIO))?;
-        Ok(bytes / redoxfs::BLOCK_SIZE as u64)
+        disk_capacity_bytes(self.device.capacity_sectors())
+            .ok_or_else(|| syscall::Error::new(syscall::EIO))
     }
 }
 
@@ -747,5 +751,12 @@ mod tests {
     #[test]
     fn redoxfs_block_to_virtio_sector_conversion_is_eight_to_one() {
         assert_eq!(4096 / VIRTIO_BLOCK_SECTOR_SIZE, 8);
+    }
+
+    #[test]
+    fn redoxfs_disk_size_is_reported_in_bytes_not_blocks() {
+        // The QEMU fixture exposes a 64 MiB disk as 131072 VirtIO sectors.
+        assert_eq!(disk_capacity_bytes(131_072), Some(64 * 1024 * 1024));
+        assert_eq!(disk_capacity_bytes(u64::MAX), None);
     }
 }
