@@ -17,6 +17,7 @@ on:
       - ".github/workflows/orangepi-pc-qemu.yml"
       - "scripts/build-orangepi-pc-sd-image.sh"
       - "scripts/test-orangepi-pc-qemu.sh"
+      - "scripts/dump-orangepi-pc-dtb.sh"
       - "tests/armv7-userspace-smoke.S"
       - "tests/armv7-userspace-smoke.ld"
       - "docs/ARMV7-ORANGEPI-PC-QEMU.md"
