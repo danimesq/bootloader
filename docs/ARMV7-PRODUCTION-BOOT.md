@@ -79,3 +79,10 @@ satisfy the full-kernel gate.
 The initial acceptance boundary is single-core QEMU `virt` reaching
 `startup::kmain`. First userspace execution, SMP, H3 and physical-board
 support remain later milestones.
+
+
+## RedoxFS version policy
+
+The current ARMv7 production boot path intentionally remains on RedoxFS **0.8**. It already builds for ARMv7 without changing the RedoxFS repository and is sufficient for the QEMU kernel-handoff milestone and the first Orange Pi bring-up.
+
+The RedoxFS 0.9.1 asynchronous API migration is deferred until Redox is already booting and operating on the physical Orange Pi One (Allwinner H3). Do not upgrade this bootloader's dependency, lockfile or CI tooling before that hardware milestone. No RedoxFS source change or version bump is required for the current work.
