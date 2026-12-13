@@ -143,6 +143,8 @@ jobs:
           ./scripts/config --enable CMD_FAT
           ./scripts/config --enable CMD_ELF
           ./scripts/config --enable CMD_ELF_FDT_SETUP
+          ./scripts/config --enable CMD_CACHE
+          ./scripts/config --disable SYS_DCACHE_OFF
           ./scripts/config --set-val BOOTDELAY 0
           ./scripts/config --set-str BOOTCOMMAND \
             'mmc dev 0; if fatload mmc 0:1 0x42000000 redox/loader.elf; then if mmc read 0x44000000 0x22000 0x40000; then setenv redox_fdt_addr ${fdtcontroladdr}; setenv autostart yes; echo ORANGEPI_PC_REDOXFS_RAM_LOAD_OK; dcache off; icache off; bootelf -p -d ${redox_fdt_addr} 0x42000000 0x44000000 0x08000000 ${redox_fdt_addr}; else echo ORANGEPI_PC_REDOXFS_RAM_LOAD_FAILED; fi; else echo ORANGEPI_PC_H3_LOADER_LOAD_FAILED; fi'
@@ -153,6 +155,8 @@ jobs:
           grep -q '^CONFIG_CMD_FAT=y$' .config
           grep -q '^CONFIG_CMD_ELF=y$' .config
           grep -q '^CONFIG_CMD_ELF_FDT_SETUP=y$' .config
+          grep -q '^CONFIG_CMD_CACHE=y$' .config
+          grep -q '^# CONFIG_SYS_DCACHE_OFF is not set$' .config
           grep -q '^CONFIG_BOOTDELAY=0$' .config
 
           make -j"$(nproc)"
