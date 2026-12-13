@@ -134,7 +134,7 @@ jobs:
       - name: Create Redox FAT32 plus RedoxFS SD image
         run: |
           set -euo pipefail
-          scripts/build-orangepi-pc-sd-image.sh \
+          bash scripts/build-orangepi-pc-sd-image.sh \
             kernel/build/armv7/kernel.elf \
             build/orangepi-pc/initfs.img \
             "$(command -v redoxfs-ar)" \
@@ -147,7 +147,7 @@ jobs:
           QEMU_LOG: ${{ github.workspace }}/build/orangepi-pc-qemu.log
         run: |
           set -euo pipefail
-          scripts/test-orangepi-pc-qemu.sh \
+          bash scripts/test-orangepi-pc-qemu.sh \
             build/orangepi-pc-redox-sd.img \
             "$QEMU_LOG"
 
