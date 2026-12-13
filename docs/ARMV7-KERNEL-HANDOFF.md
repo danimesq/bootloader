@@ -139,3 +139,6 @@ After that hardware milestone, plan the 0.9.1 migration as a separate, reviewabl
 `KernelArgs.kernel_base` and `kernel_size` describe the contiguous physical buffer for the page-rounded ELF `PT_LOAD` span. The physical base corresponds to the first page-rounded `PT_LOAD` virtual address, not automatically to `KERNEL_OFFSET`.
 
 For the current ARMv7 kernel, `KERNEL_OFFSET` is the high-half window base (`0xF0000000`), but the ELF header page is not a `PT_LOAD`; the first loadable page is `__text_start = 0xF0001000`. The new kernel page table must therefore map `kernel_base` at `__text_start`, preserving the ELF PT_LOAD VA-to-PA offset. Mapping the physical span at `KERNEL_OFFSET` shifts every segment by one page and can leave the kernel's bootstrap stack outside the new table.
+
+
+The paired kernel validates the inactive LPAE table before replacing TTBR0: the current instruction address, SVC stack, VBAR, KernelArgs, FDT, bootstrap image, LPAE root and discovered UART must all translate to their expected physical addresses. This is specifically intended to catch an ELF high-half offset error before the old TLB entries are invalidated. A failed preflight halts with a direct serial marker before per-CPU state or the normal panic handler is available.
