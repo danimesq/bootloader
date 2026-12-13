@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# End-to-end ARMv7 test: production bootloader -> RedoxFS -> real kernel ELF -> kmain.
-# The initfs is a minimal magic-valid fixture because this milestone ends at kmain;
-# first userspace execution is a separate acceptance boundary.
+# End-to-end ARMv7 test:
+# production bootloader -> RedoxFS -> real kernel -> User mode -> SVC write.
+# The tiny test executable is not the production Redox bootstrap. It proves
+# the first user instruction, the debug-scheme capability ABI and ARM EABI SVC.
 
 : "${KERNEL_ELF:?Set KERNEL_ELF to the linked ARMv7 kernel.elf}"
 : "${BOOTLOADER_ELF:?Set BOOTLOADER_ELF to the production ARMv7 loader ELF}"
 : "${QEMU:=qemu-system-arm}"
+: "${INITFS_ARCHIVER:=redox-initfs-ar}"
+: "${ARM_AS:=arm-none-eabi-as}"
+: "${ARM_LD:=arm-none-eabi-ld}"
 # Allow the complete kernel's initial LPAE remap and startup path to run
 # under QEMU, including the first real KMAIN handoff.
 : "${QEMU_TIMEOUT:=60s}"
 : "${QEMU_LOG:=$PWD/build/armv7-kernel-qemu.log}"
 : "${QEMU_TRACE_LOG:=${QEMU_LOG%.log}-trace.log}"
 
-for command in "$QEMU" redoxfs-ar timeout; do
+for command in "$QEMU" redoxfs-ar "$INITFS_ARCHIVER" "$ARM_AS" "$ARM_LD" readelf timeout; do
     command -v "$command" >/dev/null 2>&1 || {
         echo "ERROR: required command not found: $command" >&2
         exit 1
@@ -33,12 +37,29 @@ trap cleanup EXIT
 
 root="$work_dir/root"
 disk="$work_dir/redoxfs.img"
-mkdir -p "$root/usr/lib/boot"
+initfs_source="$work_dir/initfs-source"
+mkdir -p "$root/usr/lib/boot" "$initfs_source"
 cp "$KERNEL_ELF" "$root/usr/lib/boot/kernel"
 
-# The real kernel validates the initfs magic before creating its bootstrap frame.
-# This tiny fixture is sufficient to reach kmain; it is not a userspace test image.
-printf 'RedoxFtw' > "$root/usr/lib/boot/initfs"
+# Build a tiny static ARM ELF that opens the kernel's debug: capability and
+# writes a marker through SYS_WRITE (SVC #0) after the kernel enters User mode.
+"$ARM_AS" -march=armv7-a -o "$work_dir/userspace-smoke.o" \
+    tests/armv7-userspace-smoke.S
+"$ARM_LD" -T tests/armv7-userspace-smoke.ld \
+    -o "$work_dir/userspace-smoke.elf" "$work_dir/userspace-smoke.o"
+readelf -h "$work_dir/userspace-smoke.elf" | grep -Eq 'Class:[[:space:]]+ELF32'
+readelf -h "$work_dir/userspace-smoke.elf" | grep -Eq 'Machine:[[:space:]]+ARM'
+entry="$(readelf -h "$work_dir/userspace-smoke.elf" | awk '/Entry point address:/ { print $4 }')"
+test -n "$entry"
+test "$entry" != "0x0"
+
+# Use the pinned official initfs archiver. The kernel maps the initfs at 0x1000;
+# the bootstrap ELF starts at offset 0x1000, so its linked entry is file-relative.
+"$INITFS_ARCHIVER" "$initfs_source" "$work_dir/userspace-smoke.elf" \
+    --output "$work_dir/initfs.img"
+head -c 8 "$work_dir/initfs.img" | cmp - <(printf 'RedoxFtw')
+test -s "$work_dir/initfs.img"
+cp "$work_dir/initfs.img" "$root/usr/lib/boot/initfs"
 
 # redoxfs-ar creates a RedoxFS filesystem and archives the supplied directory.
 truncate -s 64M "$disk"
@@ -91,6 +112,10 @@ required_markers=(
     "RMM:TLBI-COMPLETE"
     "ARMV7: PAGE TABLE ACTIVE"
     "ARMV7: KMAIN ENTERED"
+    "ARMV7: USERMODE BOOTSTRAP ENTERED"
+    "ARMV7: BOOTSTRAP PROCESS RUNNABLE"
+    "ARMV7: KMAIN ENTERING SCHEDULER"
+    "ARMV7: USERSPACE ENTRY SVC WRITE PASSED"
 )
 
 for marker in "${required_markers[@]}"; do
@@ -100,4 +125,4 @@ for marker in "${required_markers[@]}"; do
     fi
 done
 
-echo "PASS: the production ARMv7 bootloader handed off to the real kernel and observed ARMV7: KMAIN ENTERED."
+echo "PASS: production ARMv7 handoff reached kmain, entered User mode and completed a real SVC SYS_WRITE."
