@@ -16,6 +16,7 @@ use syscall::{EIO, Error};
 
 use crate::{
     armv7_memory::{self, MemoryEntry, MemoryKind},
+    armv7_ramdisk::RamBackedDisk,
     armv7_virtio::{RedoxFsVirtioDisk, VirtioMmioBlock, VirtioQueueMemory, probe_block_device},
     fdt::{FdtError, PhysicalRange, ValidatedFdt},
     logger::LOGGER,
@@ -25,6 +26,7 @@ use crate::{
 #[macro_use]
 mod macros;
 pub(crate) mod serial;
+pub(crate) mod serial_h3;
 
 const PAGE_SIZE: usize = 4096;
 const FDT_CAPACITY: usize = QEMU_DTB_WINDOW_SIZE as usize;
@@ -55,6 +57,8 @@ static mut FDT_SIZE: usize = 0;
 static mut FDT_SOURCE_BASE: u64 = 0;
 static mut FDT_SOURCE_SIZE: usize = 0;
 static mut QEMU_DTB_FALLBACK: bool = false;
+static mut ACTIVE_H3_PLATFORM: bool = false;
+static mut H3_RAMDISK_RANGE: PhysicalRange = PhysicalRange { base: 0, size: 0 };
 
 #[global_allocator]
 static ARMV7_ALLOCATOR: BumpAllocator = BumpAllocator;
@@ -221,8 +225,9 @@ fn choose_heap(
     qemu_fallback: bool,
     image: PhysicalRange,
     source_fdt: PhysicalRange,
+    ramdisk: Option<PhysicalRange>,
 ) -> Result<(), &'static str> {
-    let mut reservations = [PhysicalRange { base: 0, size: 0 }; 3];
+    let mut reservations = [PhysicalRange { base: 0, size: 0 }; 4];
     let mut reservation_count = 0;
     reservations[reservation_count] = image;
     reservation_count += 1;
@@ -233,6 +238,10 @@ fn choose_heap(
             base: QEMU_DTB_BASE,
             size: QEMU_DTB_WINDOW_SIZE,
         };
+        reservation_count += 1;
+    }
+    if let Some(ramdisk) = ramdisk {
+        reservations[reservation_count] = ramdisk;
         reservation_count += 1;
     }
 
@@ -303,19 +312,48 @@ fn require_disabled_mmu_and_caches() -> Result<(), &'static str> {
 }
 
 pub struct OsArmv7 {
-    virtio_mmio: PhysicalRange,
+    virtio_mmio: Option<PhysicalRange>,
+    ramdisk: Option<RamBackedDisk>,
     fdt_base: u64,
     fdt_size: usize,
 }
 
 impl OsArmv7 {
     pub(crate) fn new(fdt_argument: u32) -> Result<Self, &'static str> {
+        Self::new_with_storage(fdt_argument, None)
+    }
+
+    pub(crate) fn new_h3(
+        fdt_argument: u32,
+        ramdisk_base: u64,
+        ramdisk_size: u64,
+    ) -> Result<Self, &'static str> {
+        let ramdisk = RamBackedDisk::new(ramdisk_base, ramdisk_size)?;
+        Self::new_with_storage(fdt_argument, Some(ramdisk))
+    }
+
+    fn new_with_storage(
+        fdt_argument: u32,
+        ramdisk: Option<RamBackedDisk>,
+    ) -> Result<Self, &'static str> {
         require_disabled_mmu_and_caches()?;
         if !cpu_has_lpae() {
             return Err("CPU does not advertise ARMv7 LPAE in ID_MMFR0.VMSA");
         }
 
-        let qemu_fallback = fdt_argument == 0;
+        let h3_platform = ramdisk.is_some();
+        unsafe {
+            ACTIVE_H3_PLATFORM = h3_platform;
+            H3_RAMDISK_RANGE = ramdisk.map_or(
+                PhysicalRange { base: 0, size: 0 },
+                |disk| disk.physical_range(),
+            );
+        }
+
+        let qemu_fallback = !h3_platform && fdt_argument == 0;
+        if h3_platform && fdt_argument == 0 {
+            return Err("Allwinner H3 production boot requires a U-Boot FDT address");
+        }
         let source_base = if qemu_fallback {
             QEMU_DTB_BASE
         } else {
@@ -327,19 +365,28 @@ impl OsArmv7 {
         }
 
         let image = image_range()?;
+        let source_fdt = fdt_source_region();
+        let ramdisk_range = ramdisk.map(|disk| disk.physical_range());
         let fdt_bytes = unsafe { core::slice::from_raw_parts(fdt_base as *const u8, fdt_size) };
         choose_heap(
             fdt_bytes,
             fdt_base,
             qemu_fallback,
             image,
-            fdt_source_region(),
+            source_fdt,
+            ramdisk_range,
         )?;
 
         let validated = ValidatedFdt::new(fdt_bytes, fdt_base).map_err(FdtError::as_str)?;
         let description = validated.memory_description().map_err(FdtError::as_str)?;
-        let virtio_mmio = unsafe { probe_block_device(description.virtio_mmio()) }
-            .ok_or("FDT contains no accessible VirtIO-MMIO block device")?;
+        let virtio_mmio = if h3_platform {
+            None
+        } else {
+            Some(
+                unsafe { probe_block_device(description.virtio_mmio()) }
+                    .ok_or("FDT contains no accessible VirtIO-MMIO block device")?,
+            )
+        };
 
         println!(
             "ARMV7: FDT PRESERVED AT {:#010X}, {} BYTES",
@@ -350,16 +397,48 @@ impl OsArmv7 {
             heap_bounds().0,
             heap_bounds().1
         );
-        println!(
-            "ARMV7: VIRTIO-MMIO {:#010X} SIZE {:#X}",
-            virtio_mmio.base, virtio_mmio.size
-        );
+        if let Some(range) = virtio_mmio {
+            println!(
+                "ARMV7: VIRTIO-MMIO {:#010X} SIZE {:#X}",
+                range.base, range.size
+            );
+        }
+        if let Some(range) = ramdisk_range {
+            println!(
+                "ARMV7: H3 RAM-BACKED REDOXFS BASE={:#010X} SIZE={:#X}",
+                range.base, range.size
+            );
+        }
 
-        Ok(Self {
-            virtio_mmio,
-            fdt_base,
-            fdt_size,
-        })
+        Ok(Self { virtio_mmio, ramdisk, fdt_base, fdt_size })
+    }
+}
+
+enum RedoxFsArmv7Disk {
+    Virtio(RedoxFsVirtioDisk<'static>),
+    RamBacked(RamBackedDisk),
+}
+
+impl redoxfs::Disk for RedoxFsArmv7Disk {
+    unsafe fn read_at(&mut self, block: u64, buffer: &mut [u8]) -> syscall::Result<usize> {
+        match self {
+            Self::Virtio(disk) => unsafe { disk.read_at(block, buffer) },
+            Self::RamBacked(disk) => unsafe { disk.read_at(block, buffer) },
+        }
+    }
+
+    unsafe fn write_at(&mut self, block: u64, buffer: &[u8]) -> syscall::Result<usize> {
+        match self {
+            Self::Virtio(disk) => unsafe { disk.write_at(block, buffer) },
+            Self::RamBacked(disk) => unsafe { disk.write_at(block, buffer) },
+        }
+    }
+
+    fn size(&mut self) -> syscall::Result<u64> {
+        match self {
+            Self::Virtio(disk) => disk.size(),
+            Self::RamBacked(disk) => disk.size(),
+        }
     }
 }
 
@@ -375,11 +454,11 @@ fn identity_dma_buffer(pointer: *const u8, length: usize) -> Option<u64> {
 }
 
 impl Os for OsArmv7 {
-    type D = RedoxFsVirtioDisk<'static>;
+    type D = RedoxFsArmv7Disk;
     type V = core::iter::Empty<OsVideoMode>;
 
     fn name(&self) -> &str {
-        "armv7/QEMU virt"
+        if is_h3_platform() { "armv7/Allwinner H3" } else { "armv7/QEMU virt" }
     }
 
     fn alloc_zeroed_page_aligned(&self, size: usize) -> *mut u8 {
@@ -398,23 +477,29 @@ impl Os for OsArmv7 {
         &self,
         password_opt: Option<&[u8]>,
     ) -> syscall::Result<redoxfs::FileSystem<Self::D>> {
-        let queue_pointer = unsafe { ptr::addr_of_mut!(VIRTIO_QUEUE) };
-        let queue = unsafe { &mut *queue_pointer };
-        println!("ARMV7: FILESYSTEM VIRTIO ATTACH BEGIN");
-        let device = match unsafe {
-            VirtioMmioBlock::attach(self.virtio_mmio.base as usize, queue, queue_pointer as u64)
-        } {
-            Ok(device) => device,
-            Err(error) => {
-                println!("ARMV7: FILESYSTEM VIRTIO ATTACH FAILED: {:?}", error);
-                return Err(Error::new(EIO));
-            }
+        let disk = if let Some(ramdisk) = self.ramdisk {
+            println!("ARMV7: H3 RAM-BACKED REDOXFS ATTACH OK");
+            RedoxFsArmv7Disk::RamBacked(ramdisk)
+        } else {
+            let range = self.virtio_mmio.ok_or_else(|| Error::new(EIO))?;
+            let queue_pointer = unsafe { ptr::addr_of_mut!(VIRTIO_QUEUE) };
+            let queue = unsafe { &mut *queue_pointer };
+            println!("ARMV7: FILESYSTEM VIRTIO ATTACH BEGIN");
+            let device = match unsafe {
+                VirtioMmioBlock::attach(range.base as usize, queue, queue_pointer as u64)
+            } {
+                Ok(device) => device,
+                Err(error) => {
+                    println!("ARMV7: FILESYSTEM VIRTIO ATTACH FAILED: {:?}", error);
+                    return Err(Error::new(EIO));
+                }
+            };
+            println!(
+                "ARMV7: FILESYSTEM VIRTIO ATTACH OK CAPACITY={}",
+                device.capacity_sectors()
+            );
+            RedoxFsArmv7Disk::Virtio(RedoxFsVirtioDisk::new(device, identity_dma_buffer))
         };
-        println!(
-            "ARMV7: FILESYSTEM VIRTIO ATTACH OK CAPACITY={}",
-            device.capacity_sectors()
-        );
-        let disk = RedoxFsVirtioDisk::new(device, identity_dma_buffer);
         println!("ARMV7: FILESYSTEM REDOXFS OPEN BEGIN");
         let result = redoxfs::FileSystem::open(disk, password_opt, Some(0), false);
         println!(
@@ -443,7 +528,7 @@ impl Os for OsArmv7 {
     }
 
     fn get_key(&self) -> OsKey {
-        match serial::read_byte() {
+        match console_read_byte() {
             b'\r' | b'\n' => OsKey::Enter,
             8 | 127 => OsKey::Backspace,
             byte if byte.is_ascii() => OsKey::Char(byte as char),
@@ -468,24 +553,82 @@ impl Os for OsArmv7 {
     }
 }
 
+pub(crate) fn is_h3_platform() -> bool {
+    unsafe { ACTIVE_H3_PLATFORM }
+}
+
+pub(crate) fn set_h3_platform() {
+    unsafe { ACTIVE_H3_PLATFORM = true; }
+}
+
+pub(crate) fn ramdisk_region() -> Option<PhysicalRange> {
+    let range = unsafe { H3_RAMDISK_RANGE };
+    (range.size != 0).then_some(range)
+}
+
+pub(crate) fn uart_region() -> PhysicalRange {
+    if is_h3_platform() {
+        PhysicalRange { base: 0x01C2_8000, size: 0x1000 }
+    } else {
+        PhysicalRange { base: 0x0900_0000, size: 0x1000 }
+    }
+}
+
+pub(crate) fn console_initialize() {
+    if is_h3_platform() { serial_h3::initialize(); } else { serial::initialize(); }
+}
+
+pub(crate) fn console_write_fmt(arguments: core::fmt::Arguments<'_>) {
+    if is_h3_platform() {
+        serial_h3::write_fmt(arguments);
+    } else {
+        serial::write_fmt(arguments);
+    }
+}
+
+fn console_read_byte() -> u8 {
+    if is_h3_platform() { serial_h3::read_byte() } else { serial::read_byte() }
+}
+
 pub(crate) fn boot(fdt_argument: u32) -> ! {
-    // With SCTLR.M clear, address-valued pointers are physical addresses.
-    // Refuse an unknown translation regime before touching the PL011 MMIO.
     if require_disabled_mmu_and_caches().is_err() {
         halt();
     }
-    serial::initialize();
+    unsafe { ACTIVE_H3_PLATFORM = false; }
+    console_initialize();
     println!("ARMV7: PRODUCTION LOADER ENTRY");
     LOGGER.init();
 
-    let mut os = match OsArmv7::new(fdt_argument) {
+    let os = match OsArmv7::new(fdt_argument) {
         Ok(os) => os,
         Err(error) => {
             println!("ARMV7: BOOT SETUP FAILED: {}", error);
             halt();
         }
     };
+    boot_kernel(os)
+}
 
+pub(crate) fn boot_h3(fdt_argument: u32, ramdisk_base: u64, ramdisk_size: u64) -> ! {
+    if require_disabled_mmu_and_caches().is_err() {
+        halt();
+    }
+    unsafe { ACTIVE_H3_PLATFORM = true; }
+    console_initialize();
+    println!("ARMV7: H3 PRODUCTION LOADER ENTRY");
+    LOGGER.init();
+
+    let os = match OsArmv7::new_h3(fdt_argument, ramdisk_base, ramdisk_size) {
+        Ok(os) => os,
+        Err(error) => {
+            println!("ARMV7: H3 BOOT SETUP FAILED: {}", error);
+            halt();
+        }
+    };
+    boot_kernel(os)
+}
+
+fn boot_kernel(mut os: OsArmv7) -> ! {
     let (page_table, kernel_entry, arguments) = crate::main(&mut os);
     println!(
         "ARMV7: HANDOFF READY ENTRY={:#010X} TTBR0={:#010X}",
@@ -540,7 +683,7 @@ fn halt() -> ! {
 #[cfg(all(target_arch = "arm", not(test)))]
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
-    serial::initialize();
+    console_initialize();
     println!("ARMV7: PANIC: {}", info);
     halt()
 }
