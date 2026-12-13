@@ -144,6 +144,7 @@ jobs:
           ./scripts/config --enable CMD_ELF
           ./scripts/config --enable CMD_ELF_FDT_SETUP
           ./scripts/config --enable CMD_CACHE
+          ./scripts/config --enable SYS_ARM_MMU
           ./scripts/config --disable SYS_DCACHE_OFF
           ./scripts/config --set-val BOOTDELAY 0
           ./scripts/config --set-str BOOTCOMMAND \
@@ -156,6 +157,7 @@ jobs:
           grep -q '^CONFIG_CMD_ELF=y$' .config
           grep -q '^CONFIG_CMD_ELF_FDT_SETUP=y$' .config
           grep -q '^CONFIG_CMD_CACHE=y$' .config
+          grep -q '^CONFIG_SYS_ARM_MMU=y$' .config
           grep -q '^# CONFIG_SYS_DCACHE_OFF is not set$' .config
           grep -q '^CONFIG_BOOTDELAY=0$' .config
 
