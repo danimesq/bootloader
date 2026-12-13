@@ -116,3 +116,89 @@ QEMU support for a device is only an emulation capability. It does not imply tha
 ## 🌈 Physical board boundary
 
 No Orange Pi One hardware success is claimed by this QEMU gate. The Orange Pi One and Orange Pi PC share the Allwinner H3 family, but board-specific RAM size, device tree, pinmux, regulators, Ethernet PHY and exposed connectors must still be checked before using a physical SD card. The approved QEMU virt gate is retained as an independent control case.
+
+
+## 🌈 H3 kernel handoff: implementation gate
+
+The SD boot test above is not a kernel handoff test. Do not add a
+`KMAIN ENTERED` expectation to `test-orangepi-pc-qemu.sh` until the
+production loader is actually entered and the kernel consumes its ABI.
+
+### Why the existing production adapter cannot be reused
+
+The current `src/os/armv7/` implementation is intentionally QEMU-virt-only:
+
+- `serial.rs` unconditionally accesses PL011 at `0x09000000`. H3 UART0
+  is the DesignWare APB UART at `0x01c28000`, with a register shift of 2.
+- `OsArmv7::new` requires an FDT-discovered VirtIO-MMIO block device and
+  `OsArmv7::filesystem` is hard-wired to `VirtioMmioBlock` /
+  `RedoxFsVirtioDisk`. The H3 machine has no equivalent VirtIO block device.
+- `armv7.rs::paging_create_inner` currently includes the PL011 and VirtIO
+  mappings as platform assumptions. A native H3 adapter must supply its own
+  initial MMIO mapping plan; it must not inherit the QEMU-virt addresses.
+- The entry shim requires a physical FDT address in r2, with MMU and caches
+  disabled. The existing successful H3 SD test only runs U-Boot commands; it
+  has not demonstrated that U-Boot invokes this ELF with that register
+  contract or that the runtime post-fixup FDT is preserved.
+
+A direct jump from U-Boot to the kernel ELF is also invalid: the Redox
+`kstart` contract requires the 96-byte `KernelArgs` object in the kernel
+direct map, the high-half ELF mapping, valid LPAE tables, reserved memory
+areas, and a bootstrap image. Linux-style kernel entry registers alone do
+not satisfy that contract.
+
+### Storage without starting the Redox MMC driver
+
+The next loader milestone can continue using U-Boot's already-working MMC
+implementation. This does **not** require implementing `sunxi-mmc` in Redox.
+
+A viable staging design to prototype is:
+
+1. U-Boot loads the H3-specific production-loader ELF and the final runtime
+   FDT, and reads the raw RedoxFS partition into a reserved RAM buffer using
+   its existing `mmc read` command.
+2. A deliberately small H3 entry trampoline passes the FDT address and
+   reserved RAM-disk descriptor through a documented, tested register/ABI
+   contract. Do not assume `bootelf` supplies r2 correctly; verify its
+   actual ARM implementation or use an explicit trampoline.
+3. A read-only RAM-backed `redoxfs::Disk` implementation exposes the staged
+   RedoxFS 0.8 image to the existing loader. This lets the common loader read
+   the real kernel and initfs without a Redox SD/MMC driver.
+4. The H3 `Os` adapter owns the H3 console and RAM-disk transport. Keep the
+   QEMU-virt `OsArmv7` implementation and its PL011/VirtIO path unchanged.
+5. The adapter reserves the staged disk, loader, runtime FDT, kernel image,
+   stack, environment, memory-area array, initfs and LPAE table pool before
+   creating the final memory map.
+
+This is a loader-side staging mechanism, not the future native
+`sunxi-mmc` userspace daemon. It preserves the intended ownership boundary:
+U-Boot supplies boot media, the loader constructs the kernel handoff, and
+`base` eventually owns the native Redox MMC daemon.
+
+### H3 implementation gates
+
+- [ ] Verify U-Boot's actual `bootelf` register behavior and choose an
+      explicit H3 entry ABI. Capture the runtime FDT after U-Boot fixups.
+- [ ] Add a H3-specific entry/console path. Preserve the firmware-configured
+      DesignWare UART divisor and pinmux initially; do not write CCU or PIO
+      registers merely to make a serial test pass.
+- [ ] Add a bounded read-only RAM-disk `Disk` adapter and validate it against
+      the exact RedoxFS 0.8 image created by the existing CI.
+- [ ] Split the ARMv7 page-table mapping plan into platform-supplied MMIO
+      ranges. H3 must map UART0 before the kernel's early-console stage and
+      must not map the QEMU-virt PL011/VirtIO addresses.
+- [ ] Validate H3 RAM/reserved ranges against the 512 MiB Orange Pi One
+      profile as well as the 1 GiB Orange Pi PC QEMU configuration. Ensure
+      page-table-pool capacity is derived from the selected RAM map plus
+      non-RAM mappings, rather than assuming the 512 MiB case.
+- [ ] Enter the real kernel with the shared 96-byte `KernelArgs` ABI and
+      require the kernel's actual `START ENTERED`, `FDT PARSED`,
+      `EARLY UART READY`, `GIC READY`, `TIMER READY` and
+      `ARMV7: KMAIN ENTERED` markers.
+- [ ] Keep the existing QEMU-virt production workflow as a separate control
+      and preserve its passing result.
+
+Until these gates pass, H3 GICv2, architected-timer and UART code in the
+kernel are implementation candidates, not end-to-end H3 validation.
+The Orange Pi One physical board remains out of scope for debugging this
+milestone.
