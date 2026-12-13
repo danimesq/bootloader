@@ -7,7 +7,6 @@ on:
       - ".github/workflows/orangepi-pc-qemu.yml"
       - "scripts/build-orangepi-pc-sd-image.sh"
       - "scripts/test-orangepi-pc-qemu.sh"
-      - "scripts/dump-orangepi-pc-dtb.sh"
       - "tests/armv7-userspace-smoke.S"
       - "tests/armv7-userspace-smoke.ld"
       - "docs/ARMV7-ORANGEPI-PC-QEMU.md"
@@ -65,9 +64,6 @@ jobs:
             libfuse3-dev libgnutls28-dev libssl-dev pkg-config \
             python3-dev python3-pyelftools qemu-system-arm qemu-utils \
             swig util-linux
-
-      - name: Capture the exact QEMU-generated H3 device tree
-        run: bash scripts/dump-orangepi-pc-dtb.sh build/orangepi-pc-dtb
 
       - name: Install the pinned Rust source component
         run: rustup component add rust-src --toolchain nightly-2026-05-24
@@ -136,6 +132,25 @@ jobs:
           make -j"$(nproc)"
           test -s u-boot-sunxi-with-spl.bin
 
+          # orangepi-pc does not synthesize a guest DTB by itself. Capture the
+          # control FDT compiled into the exact U-Boot image used by this test.
+          mkdir -p ../build/orangepi-pc-dtb
+          test -s u-boot.dtb
+          cp u-boot.dtb ../build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dtb
+          dtc -I dtb -O dts \
+            -o ../build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dts \
+            u-boot.dtb
+          model="$(fdtget -t s u-boot.dtb / model)"
+          compatible="$(fdtget -t s u-boot.dtb / compatible)"
+          stdout_path="$(fdtget -t s u-boot.dtb /chosen stdout-path)"
+          printf 'Orange Pi PC DTB model: %s\\n' "$model"
+          printf 'Orange Pi PC DTB compatible: %s\\n' "$compatible"
+          printf 'Orange Pi PC DTB stdout-path: %s\\n' "$stdout_path"
+          grep -Fq 'Xunlong Orange Pi PC' <<< "$model"
+          grep -Fq 'xunlong,orangepi-pc' <<< "$compatible"
+          grep -Fq 'allwinner,sun8i-h3' <<< "$compatible"
+          grep -Fq 'serial0' <<< "$stdout_path"
+
       - name: Create Redox FAT32 plus RedoxFS SD image
         run: |
           set -euo pipefail
@@ -164,7 +179,6 @@ jobs:
           path: |
             build/orangepi-pc-redox-sd.img
             build/orangepi-pc-qemu.log
-            build/orangepi-pc-dtb/orangepi-pc-qemu.dtb
-            build/orangepi-pc-dtb/orangepi-pc-qemu.dts
-            build/orangepi-pc-dtb/orangepi-pc-dumpdtb.log
+            build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dtb
+            build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dts
           if-no-files-found: warn
