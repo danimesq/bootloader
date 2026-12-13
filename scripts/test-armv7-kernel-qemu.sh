@@ -12,6 +12,7 @@ set -euo pipefail
 # under QEMU, including the first real KMAIN handoff.
 : "${QEMU_TIMEOUT:=60s}"
 : "${QEMU_LOG:=$PWD/build/armv7-kernel-qemu.log}"
+: "${QEMU_TRACE_LOG:=${QEMU_LOG%.log}-trace.log}"
 
 for command in "$QEMU" redoxfs-ar timeout; do
     command -v "$command" >/dev/null 2>&1 || {
@@ -22,7 +23,7 @@ done
 
 test -s "$KERNEL_ELF"
 test -s "$BOOTLOADER_ELF"
-mkdir -p "$(dirname "$QEMU_LOG")"
+mkdir -p "$(dirname "$QEMU_LOG")" "$(dirname "$QEMU_TRACE_LOG")"
 
 work_dir="$(mktemp -d)"
 cleanup() {
@@ -47,6 +48,7 @@ redoxfs-ar "$disk" "$root"
 # virtio-mmio transport defaults to legacy mode unless explicitly disabled.
 status=0
 timeout "$QEMU_TIMEOUT" "$QEMU" \
+    -d int -D "$QEMU_TRACE_LOG" \
     -machine virt,secure=off,virtualization=off,highmem=off \
     -global virtio-mmio.force-legacy=false \
     -cpu cortex-a7 \
@@ -59,6 +61,10 @@ timeout "$QEMU_TIMEOUT" "$QEMU" \
     >"$QEMU_LOG" 2>&1 || status=$?
 
 cat "$QEMU_LOG"
+if [[ -s "$QEMU_TRACE_LOG" ]]; then
+    echo "===== QEMU exception trace (last 160 lines) ====="
+    tail -n 160 "$QEMU_TRACE_LOG"
+fi
 
 # QEMU is expected to remain running after the kernel enters its scheduler.
 # A timeout is therefore normal; other non-zero exits indicate emulator failure.
@@ -73,6 +79,7 @@ required_markers=(
     "ARMV7: KERNEL_ARGS PHYSICAL="
     "ARMV7: EARLY UART READY"
     "ARMV7: PAGE TABLE ENTRIES BUILT"
+    "ARMV7: PAGE TABLE LIVE MAPS VERIFIED"
     "ARMV7: PAGE TABLE APPLY BEGIN"
     "RMM:SET-TTBR-BEGIN"
     "RMM:TTBR-WRITTEN"
