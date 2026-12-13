@@ -15,11 +15,13 @@ No RedoxFS source change, crate-version bump, or replacement filesystem is requi
 
 ## 🌈 Current verified status (2026-12-13)
 
-**The production QEMU handoff is now verified through the real kernel's kmain and scheduler entry.** The latest bootloader workflow run [49064183863](https://github.com/danimesq/bootloader/actions/runs/49064183863), on HEAD `4d976f0ed3ebb24888f55403f362fb76c769ac31`, passed all seven jobs, including the paired production loader/kernel QEMU test. Its serial evidence includes the complete TLBIALL barrier sequence, active kernel page tables, memory/per-CPU/allocator/logger/device initialization, `ARMV7: KMAIN ENTERED`, and scheduler entry.
+**The production QEMU virt handoff is now verified through the first real userspace syscall.** [Bootloader CI run 49122407406, attempt 3](https://github.com/danimesq/bootloader/actions/runs/49122407406) passed on 2026-12-13 with the real kernel, the official initfs builder and RedoxFS 0.8. Its serial evidence includes `ARMV7: USERSPACE ENTRY SVC WRITE PASSED`. The paired kernel HEAD `53a38f2948e8b1d833a2e00e3909a196a3e563fa` passed [AArch32 build/ELF validation](https://github.com/danimesq/kernel/actions/runs/49125778435) and the [toolchain audit](https://github.com/danimesq/kernel/actions/runs/49125778439).
 
-This establishes a **single-core QEMU `virt` ARMv7-A milestone**, not a complete Redox OS boot. The test initfs is only an 8-byte magic fixture; the later bootstrap-executable assertion is outside the accepted kmain gate. First userspace execution remains open. Orange Pi One / Allwinner H3 hardware, board-specific peripherals, and SMP remain unvalidated.
+**The separate Allwinner H3 QEMU SD transport gate has also passed.** [Orange Pi PC QEMU CI run 49128287185](https://github.com/danimesq/bootloader/actions/runs/49128287185) built U-Boot SPL from `orangepi_pc_defconfig`, created the 256 MiB Redox SD image, and booted the H3 BootROM/U-Boot chain from the SD card. U-Boot loaded the real kernel ELF and initfs from FAT32 and read 256 sectors from the raw RedoxFS partition. The [SD image and serial log artifact](https://github.com/danimesq/bootloader/actions/runs/49128287185/artifacts/16681759627) records this result.
 
-The paired kernel follow-up is now at HEAD `76a1d83d6c3037d23e3c0888ae1620149a01f51a`. After the raw-property and lifetime fixes, its latest ARMv7 workflow has passed the complete AArch32 type-check; the kernel ELF link, metadata/QEMU validation and a fresh paired production handoff run are being revalidated.
+These are two distinct evidence boundaries. QEMU `virt` proves first User-mode execution plus one SVC write; QEMU `orangepi-pc` proves the BootROM/SPL/U-Boot/SD media path. **Neither proves a native Redox H3 kernel boot or a native Redox sunxi-mmc driver.** Orange Pi One physical hardware and SMP remain unvalidated.
+
+The paired kernel branch now contains the IRQ return fix at `53a38f2948e8b1d833a2e00e3909a196a3e563fa`. User-mode IRQ returns branch through the saved user PC; the privileged return trampoline is kept for same-privilege SVC returns.
 
 The paired kernel's generic-timer interrupt resolver was also updated to decode raw FDT properties, reject duplicate phandles and fail closed on unsupported interrupt formats. The kernel's broader IRQ-controller graph parser still has a separate panic-mode hardening task; this does not change the proven QEMU handoff boundary.
 
@@ -72,17 +74,22 @@ Included:
   kernel loading.
 - Preserve the existing x86, AArch64 and RISC-V boot paths.
 
-This is not yet a verified end-to-end AArch32 boot. The production backend is
-targeted at QEMU virt and assumes a selected entry protocol with the FDT
-physical address in r2 (zero selects the fixture-specific QEMU fallback). It
-requires SCTLR.M, SCTLR.C and SCTLR.I clear at entry. The heap allocator is a
-monotonic allocator over an FDT-derived Free range; its allocated high-water
-prefix is reserved through handoff. The retained FDT copy and AREAS table are
-inside the linker-defined loader image reservation. The backend wires
-VirtIO-MMIO/RedoxFS, ELF32 PT_LOAD copying, LPAE mapping construction and the
-assembly transition, but these changes still require target CI and real-kernel
-QEMU execution. The entry-shim smoke is component evidence, not a complete
-ARM boot.
+The production AArch32 backend described here remains specifically
+targeted at QEMU `virt`; it assumes the selected entry protocol supplies the
+FDT physical address in r2 (zero selects the fixture-specific QEMU fallback)
+and requires SCTLR.M, SCTLR.C and SCTLR.I clear at entry. Its heap allocator
+uses an FDT-derived Free range and reserves its high-water prefix through
+handoff. The retained FDT copy and AREAS table remain inside the linker-defined
+loader-image reservation. The backend wires VirtIO-MMIO/RedoxFS, ELF32 PT_LOAD
+copying, LPAE mapping construction and the assembly transition. This path now
+has successful first-userspace/SVC evidence; the entry-shim smoke remains a
+separate component test.
+
+The H3 QEMU track is documented separately in
+[ARMV7-ORANGEPI-PC-QEMU.md](ARMV7-ORANGEPI-PC-QEMU.md). It currently validates
+the Allwinner BootROM/U-Boot SD boot chain and storage reads. It does not reuse
+this QEMU-virt PL011/VirtIO adapter, and it does not yet boot the Redox kernel
+on H3.
 
 
 ## 🌈 Scope of the current PR
