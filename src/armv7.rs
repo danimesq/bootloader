@@ -27,11 +27,11 @@ const PAGE_MASK: u64 = PAGE_SIZE - 1;
 const PHYS_OFFSET: u64 = 0x8000_0000;
 const DIRECT_MAP_LIMIT: u64 = 0x8000_0000;
 const VIRTUAL_ADDRESS_LIMIT: u64 = 1u64 << 32;
-const UART_PHYSICAL_BASE: u64 = 0x0900_0000;
-const UART_REGISTER_SIZE: u64 = 0x1000;
+// The active platform backend supplies its UART MMIO range.
 // 512 MiB of 4 KiB-mapped RAM needs 256 L3 tables before the
 // loader, kernel image and MMIO mappings are added.
-const PAGE_TABLE_COUNT: usize = 512;
+// H3 exposes 1 GiB RAM: keep a full direct-map page-table budget plus kernel/MMIO tables.
+const PAGE_TABLE_COUNT: usize = 1024;
 const MAX_MAPPINGS: usize = 512;
 
 unsafe extern "C" {
@@ -478,13 +478,11 @@ unsafe fn paging_create_inner(
         )?;
     }
 
-    push_virtio_aperture(&mut mappings, &mut mapping_count, description.virtio_mmio())?;
-    push_mmio_mapping(
-        &mut mappings,
-        &mut mapping_count,
-        UART_PHYSICAL_BASE,
-        UART_REGISTER_SIZE,
-    )?;
+    if !crate::os::armv7::is_h3_platform() {
+        push_virtio_aperture(&mut mappings, &mut mapping_count, description.virtio_mmio())?;
+    }
+    let uart = crate::os::armv7::uart_region();
+    push_mmio_mapping(&mut mappings, &mut mapping_count, uart.base, uart.size)?;
 
     let table_pool_bytes = size_of::<LpaeTable>()
         .checked_mul(PAGE_TABLE_COUNT)
@@ -508,7 +506,7 @@ unsafe fn paging_create_inner(
     // made. The allocator's high-water prefix includes kernel segments,
     // bootstrap/initfs, environment, boot stack and the initial page tables.
     let heap = crate::os::armv7::heap_used_range();
-    let mut reservations = [PhysicalRange { base: 0, size: 0 }; 4];
+    let mut reservations = [PhysicalRange { base: 0, size: 0 }; 5];
     let mut reservation_count = 0usize;
     reservations[reservation_count] = PhysicalRange {
         base: image_start,
@@ -523,6 +521,10 @@ unsafe fn paging_create_inner(
     // covered by the linker-defined loader image reservation.
     reservations[reservation_count] = crate::os::armv7::fdt_source_region();
     reservation_count += 1;
+    if let Some(ramdisk) = crate::os::armv7::ramdisk_region() {
+        reservations[reservation_count] = ramdisk;
+        reservation_count += 1;
+    }
     if crate::os::armv7::qemu_dtb_fallback() {
         reservations[reservation_count] = PhysicalRange {
             base: 0x4000_0000,
