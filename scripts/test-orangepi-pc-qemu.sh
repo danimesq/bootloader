@@ -54,6 +54,8 @@ required_markers=(
     "Data (writethrough) Cache is ON"
     "Data (writethrough) Cache is OFF"
     "Instruction Cache is OFF"
+    "ORANGEPI_PC_BOOTELF_CALL"
+    "H3ASM"
     "ARMV7: H3 PRODUCTION LOADER ENTRY"
     "ARMV7: H3 RAM-BACKED REDOXFS ATTACH OK"
     "ARMV7: HANDOFF READY"
