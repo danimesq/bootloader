@@ -76,7 +76,7 @@ bash scripts/test-orangepi-pc-qemu.sh \
   build/orangepi-pc-qemu.log
 ~~~
 
-The GitHub Actions workflow performs these builds using pinned dependencies and uploads both the SD image and serial evidence.
+The GitHub Actions workflow performs these builds using pinned dependencies and uploads both the SD image and serial evidence. The current H3 QEMU acceptance run uses `-m 512M`, matching the Orange Pi One memory profile and the kernel's documented high-half layout. Do not remove this override casually: QEMU's `orangepi-pc` default is 1 GiB, which makes the direct physical map extend into the kernel's `0xF0000000` high-half ELF window.
 
 ## 🌈 Verified QEMU SD boot (2026-12-13)
 
@@ -190,9 +190,12 @@ U-Boot supplies boot media, the loader constructs the kernel handoff, and
       ranges. H3 must map UART0 before the kernel's early-console stage and
       must not map the QEMU-virt PL011/VirtIO addresses.
 - [ ] Validate H3 RAM/reserved ranges against the 512 MiB Orange Pi One
-      profile as well as the 1 GiB Orange Pi PC QEMU configuration. Ensure
-      page-table-pool capacity is derived from the selected RAM map plus
-      non-RAM mappings, rather than assuming the 512 MiB case.
+      profile. The current QEMU acceptance script explicitly uses `-m 512M`
+      to match that profile; QEMU's Orange Pi PC default is 1 GiB and overlaps
+      the kernel's fixed `0xF0000000` high-half window when the complete
+      1 GiB direct map is installed. A separate 1 GiB layout requires a
+      deliberate kernel/physmap layout change, not just a larger page-table
+      pool.
 - [ ] Enter the real kernel with the shared 96-byte `KernelArgs` ABI and
       require the kernel's actual `START ENTERED`, `FDT PARSED`,
       `EARLY UART READY`, `GIC READY`, `TIMER READY` and
