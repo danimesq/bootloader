@@ -261,3 +261,20 @@ are agreed, but the integration PR must consume the real outputs of every stage.
 - No placeholder handoff producer populated with test addresses.
 - No claim of a working AArch32 boot.
 - No changes to the paired kernel PR merely to make this bootloader PR appear complete.
+
+## 🌈 Allwinner H3 production-loader implementation
+
+The H3 production-loader build has its own U-Boot `bootelf -p` AArch32
+`argc/argv` entry and linker script. U-Boot loads the complete 128 MiB raw
+RedoxFS partition into RAM and passes its physical base and byte length
+alongside the control-FDT address. The loader opens the filesystem through a
+read-only RAM-backed disk adapter; the existing QEMU-virt PL011/VirtIO path
+remains separate.
+
+The H3 entry has a dedicated startup assembly shim and UART0 console. The
+console preserves U-Boot's configured clock, pinmux and baud settings. The
+RAM-backed image is reserved in the initial allocator map and the final
+kernel memory map. The H3 QEMU workflow now requires the real kernel's
+`ARMV7: KMAIN ENTERED` marker. This implementation is not accepted until
+the end-to-end workflow passes; the earlier U-Boot-only SD sector-read result
+remains a narrower historical transport milestone.
