@@ -132,3 +132,10 @@ The current ARMv7 production-loader milestone intentionally remains on RedoxFS *
 Do not upgrade the bootloader dependency, lockfile or CI tooling to RedoxFS 0.9.1 as part of the QEMU handoff or initial Orange Pi bring-up. The asynchronous 0.9.1 API integration is explicitly deferred until Redox is already booting and operating on the physical Orange Pi One (Allwinner H3).
 
 After that hardware milestone, plan the 0.9.1 migration as a separate, reviewable change covering every affected bootloader and userspace consumer. This deferral is intentional sequencing, not a claim that RedoxFS 0.8 is the final long-term baseline. No RedoxFS source change or version bump is required for the current ARMv7 work.
+
+
+## ELF high-half mapping contract
+
+`KernelArgs.kernel_base` and `kernel_size` describe the contiguous physical buffer for the page-rounded ELF `PT_LOAD` span. The physical base corresponds to the first page-rounded `PT_LOAD` virtual address, not automatically to `KERNEL_OFFSET`.
+
+For the current ARMv7 kernel, `KERNEL_OFFSET` is the high-half window base (`0xF0000000`), but the ELF header page is not a `PT_LOAD`; the first loadable page is `__text_start = 0xF0001000`. The new kernel page table must therefore map `kernel_base` at `__text_start`, preserving the ELF PT_LOAD VA-to-PA offset. Mapping the physical span at `KERNEL_OFFSET` shifts every segment by one page and can leave the kernel's bootstrap stack outside the new table.
