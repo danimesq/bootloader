@@ -51,6 +51,9 @@ fi
 required_markers=(
     "U-Boot 2026.10"
     "ORANGEPI_PC_REDOXFS_RAM_LOAD_OK"
+    "Data (writethrough) Cache is ON"
+    "Data (writethrough) Cache is OFF"
+    "Instruction Cache is OFF"
     "ARMV7: H3 PRODUCTION LOADER ENTRY"
     "ARMV7: H3 RAM-BACKED REDOXFS ATTACH OK"
     "ARMV7: HANDOFF READY"
