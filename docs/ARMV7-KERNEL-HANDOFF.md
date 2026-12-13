@@ -142,3 +142,12 @@ For the current ARMv7 kernel, `KERNEL_OFFSET` is the high-half window base (`0xF
 
 
 The paired kernel validates the inactive LPAE table before replacing TTBR0: the current instruction address, SVC stack, VBAR, KernelArgs, FDT, bootstrap image, LPAE root and discovered UART must all translate to their expected physical addresses. This is specifically intended to catch an ELF high-half offset error before the old TLB entries are invalidated. A failed preflight halts with a direct serial marker before per-CPU state or the normal panic handler is available.
+
+
+## QEMU production handoff result (2026-12-13)
+
+The paired production bootloader/kernel test passed in [bootloader CI run 49061162966, attempt 6](https://github.com/danimesq/bootloader/actions/runs/49061162966); all seven workflow jobs completed successfully. The serial trace verifies the inactive kernel mappings, the TTBR0 write, every stage of TLBIALL (DSB ISHST, the MCR, DSB ISH, ISB), TLBI-COMPLETE, the active page table, memory and per-CPU initialization, device initialization, and ARMV7: KMAIN ENTERED. The kernel then entered its scheduler path.
+
+The test intentionally creates an 8-byte RedoxFtw initfs fixture. It is sufficient for the kernel's early initfs magic check and the kmain handoff, but it does not contain a valid bootstrap executable. Consequently, the fixture reaches the bootstrap_entry != 0 assertion in src/syscall/process.rs after the accepted kmain marker. This is a known post-kmain fixture boundary, not a handoff or TLBIALL failure. First userspace execution remains a separate acceptance gate.
+
+This result is single-core QEMU virt evidence. It does not claim Orange Pi One / Allwinner H3 hardware support or a complete ARMv7 Redox system.
