@@ -12,19 +12,20 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage: $0 KERNEL_ELF INITFS_IMAGE REDOXFS_AR U_BOOT_SUNXI_WITH_SPL OUTPUT_IMAGE" >&2
+    echo "Usage: $0 KERNEL_ELF INITFS_IMAGE REDOXFS_AR U_BOOT_SUNXI_WITH_SPL H3_LOADER_ELF OUTPUT_IMAGE" >&2
     exit 2
 }
 
-[[ $# -eq 5 ]] || usage
+[[ $# -eq 6 ]] || usage
 
 KERNEL_ELF=$1
 INITFS_IMAGE=$2
 REDOXFS_AR=$3
 UBOOT_SPL=$4
-OUTPUT_IMAGE=$5
+H3_LOADER_ELF=$5
+OUTPUT_IMAGE=$6
 
-for path in "$KERNEL_ELF" "$INITFS_IMAGE" "$UBOOT_SPL"; do
+for path in "$KERNEL_ELF" "$INITFS_IMAGE" "$UBOOT_SPL" "$H3_LOADER_ELF"; do
     [[ -s "$path" ]] || {
         echo "ERROR: required input is missing or empty: $path" >&2
         exit 1
@@ -128,6 +129,7 @@ mkdir -p "$MOUNT_DIR"
 "${SUDO[@]}" mkdir -p "$MOUNT_DIR/redox"
 "${SUDO[@]}" install -m 0644 "$KERNEL_ELF" "$MOUNT_DIR/redox/kernel.elf"
 "${SUDO[@]}" install -m 0644 "$INITFS_IMAGE" "$MOUNT_DIR/redox/initfs.img"
+"${SUDO[@]}" install -m 0644 "$H3_LOADER_ELF" "$MOUNT_DIR/redox/loader.elf"
 "${SUDO[@]}" install -m 0644 "$ROOT_TREE/etc/armv7-board-profile" "$MOUNT_DIR/redox/README.txt"
 sync
 "${SUDO[@]}" umount "$MOUNT_DIR"
@@ -165,3 +167,4 @@ echo "  size:       256 MiB"
 echo "  SPL:        byte offset 8192"
 echo "  partition1: FAT32, start sector 8192, size 64 MiB"
 echo "  partition2: RedoxFS, start sector 139264, size 128 MiB (MBR type 0xDA)"
+echo "  H3 loader:   FAT32 /redox/loader.elf (U-Boot bootelf -p)"
