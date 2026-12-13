@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Boot the real Allwinner H3 BootROM -> U-Boot SPL -> U-Boot chain in QEMU
-# and require successful reads of Redox kernel/initfs files plus the RedoxFS
-# partition from the generated SD card image.
+# and require the H3 production loader to consume a RAM-backed RedoxFS image
+# and transfer control into the real ARMv7 kernel.
 
 set -euo pipefail
 
@@ -50,8 +50,11 @@ fi
 
 required_markers=(
     "U-Boot 2026.10"
-    "ORANGEPI_PC_REDOX_KERNEL_LOADED"
-    "ORANGEPI_PC_REDOXFS_PARTITION_READ_OK"
+    "ORANGEPI_PC_REDOXFS_RAM_LOAD_OK"
+    "ARMV7: H3 PRODUCTION LOADER ENTRY"
+    "ARMV7: H3 RAM-BACKED REDOXFS ATTACH OK"
+    "ARMV7: HANDOFF READY"
+    "ARMV7: KMAIN ENTERED"
 )
 
 for marker in "${required_markers[@]}"; do
@@ -61,11 +64,12 @@ for marker in "${required_markers[@]}"; do
     fi
 done
 
-if grep -Fq "ORANGEPI_PC_REDOX_KERNEL_LOAD_FAILED" "$QEMU_LOG" \
-    || grep -Fq "ORANGEPI_PC_REDOX_INITFS_LOAD_FAILED" "$QEMU_LOG" \
-    || grep -Fq "ORANGEPI_PC_REDOXFS_PARTITION_READ_FAILED" "$QEMU_LOG"; then
-    echo "ERROR: a Redox SD/MMC read failed" >&2
+if grep -Fq "ORANGEPI_PC_H3_LOADER_LOAD_FAILED" "$QEMU_LOG" \
+    || grep -Fq "ORANGEPI_PC_REDOXFS_RAM_LOAD_FAILED" "$QEMU_LOG" \
+    || grep -Fq "ARMV7: H3 BOOT SETUP FAILED" "$QEMU_LOG" \
+    || grep -Fq "ARMV7: H3 BOOT ARGUMENT ERROR" "$QEMU_LOG"; then
+    echo "ERROR: the H3 production-loader boot chain failed" >&2
     exit 1
 fi
 
-echo "PASS: Allwinner H3 BootROM loaded U-Boot from SD; U-Boot read the Redox kernel, initfs and RedoxFS partition."
+echo "PASS: Allwinner H3 BootROM/U-Boot loaded the H3 production loader and RAM-backed RedoxFS, then reached the real kernel kmain."
