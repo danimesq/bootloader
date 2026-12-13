@@ -4,7 +4,6 @@ This roadmap deliberately splits the ARMv7/AArch32 work into reviewable incremen
 The goal is to make each pull request build on a stable contract and prove one
 new capability without pretending that a compile-only check is a successful boot.
 
-## 🌈 Scope of the current PR
 ## 🌈 RedoxFS version policy and Orange Pi milestone
 
 The current ARMv7 bring-up deliberately uses RedoxFS **0.8**. This dependency already compiles for ARMv7 without changing the RedoxFS repository, and the production loader has its matching synchronous disk adapter. Keep that known integration stable while completing the QEMU handoff and the first physical-board boot.
@@ -73,6 +72,8 @@ assembly transition, but these changes still require target CI and real-kernel
 QEMU execution. The entry-shim smoke is component evidence, not a complete
 ARM boot.
 
+
+## 🌈 Scope of the current PR
 ## 🌈 Proposed follow-up pull requests
 
 The PR numbers below are sequencing labels, not GitHub issue or PR numbers.
