@@ -138,11 +138,14 @@ jobs:
           KERNEL_ELF: ${{ github.workspace }}/kernel/build/armv7/kernel.elf
           BOOTLOADER_ELF: ${{ github.workspace }}/build/armv7-production-loader.elf
           QEMU_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu.log
+          QEMU_TRACE_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu-trace.log
         run: bash scripts/test-armv7-kernel-qemu.sh
       - name: Preserve full-kernel QEMU evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: armv7-full-kernel-qemu-evidence
-          path: build/armv7-kernel-qemu.log
+          path: |
+            build/armv7-kernel-qemu.log
+            build/armv7-kernel-qemu-trace.log
           if-no-files-found: warn
