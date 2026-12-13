@@ -55,6 +55,24 @@ bash scripts/test-orangepi-pc-qemu.sh \
 
 The GitHub Actions workflow performs these builds using pinned dependencies and uploads both the SD image and serial evidence.
 
+## 🌈 Verified QEMU SD boot (2026-12-13)
+
+[GitHub Actions run 49128287185](https://github.com/danimesq/bootloader/actions/runs/49128287185) completed successfully on bootloader branch HEAD `092eb099a65e5a69daa054fe2a8c8081f8235048`.
+
+The serial log confirms:
+
+- `U-Boot SPL 2026.10-g5508406582f6` was loaded by the Allwinner BootROM from the SD image.
+- U-Boot identified `Xunlong Orange Pi PC`, `Allwinner H3`, 1 GiB DRAM and MMC device 0.
+- U-Boot loaded the real ARMv7 kernel ELF (18,682,744 bytes) and initfs (8,204 bytes) from the FAT32 partition.
+- U-Boot read 256 sectors beginning at LBA 139264, the raw RedoxFS partition, and emitted `ORANGEPI_PC_REDOXFS_PARTITION_READ_OK`.
+
+The artifact contains the 256 MiB SD image and the QEMU serial log:
+[orangepi-pc-redox-sd-qemu artifact](https://github.com/danimesq/bootloader/actions/runs/49128287185/artifacts/16681759627).
+
+QEMU/U-Boot also prints non-fatal board-model warnings about setting the CPU core voltage/frequency, the HDMI PHY timing out, and the optional `uboot.env` file being absent. U-Boot continues and completes every required SD read.
+
+**Evidence boundary:** this proves the emulated H3 BootROM/SPL/U-Boot and SD/MMC media path. U-Boot, not the Redox kernel, performed the MMC operations. It does not yet prove a native Redox sunxi-mmc driver, H3 kernel handoff, or Orange Pi One hardware support.
+
 ## 🌈 Current platform gaps
 
 The present production adapter in src/os/armv7/ is QEMU-virt-specific: it initializes a PL011 console and discovers a VirtIO-MMIO block device. It is not yet a sunxi/Allwinner H3 adapter and must not be pointed at orangepi-pc unchanged.
