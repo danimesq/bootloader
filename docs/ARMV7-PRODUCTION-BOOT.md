@@ -86,3 +86,10 @@ support remain later milestones.
 The current ARMv7 production boot path intentionally remains on RedoxFS **0.8**. It already builds for ARMv7 without changing the RedoxFS repository and is sufficient for the QEMU kernel-handoff milestone and the first Orange Pi bring-up.
 
 The RedoxFS 0.9.1 asynchronous API migration is deferred until Redox is already booting and operating on the physical Orange Pi One (Allwinner H3). Do not upgrade this bootloader's dependency, lockfile or CI tooling before that hardware milestone. No RedoxFS source change or version bump is required for the current work.
+
+
+## QEMU acceptance result
+
+On 2026-12-13, [bootloader CI run 49061162966, attempt 6](https://github.com/danimesq/bootloader/actions/runs/49061162966) completed all seven jobs successfully. The production ARMv7 loader, RedoxFS 0.8 image and real kernel reached ARMV7: KMAIN ENTERED after the complete TTBR0/TLBIALL sequence, then progressed through device initialization and into the scheduler.
+
+The CI image uses a deliberately minimal 8-byte RedoxFtw initfs. It validates the early kernel handoff but contains no valid bootstrap executable, so a later bootstrap_entry != 0 assertion is outside this test's acceptance boundary. This is not a first-userspace test and does not establish Orange Pi hardware support.
