@@ -43,9 +43,9 @@ mod armv7_lpae;
 #[cfg(any(target_arch = "arm", test))]
 mod armv7_memory;
 #[cfg(any(target_arch = "arm", test))]
-mod armv7_virtio;
-#[cfg(any(target_arch = "arm", test))]
 mod armv7_ramdisk;
+#[cfg(any(target_arch = "arm", test))]
+mod armv7_virtio;
 mod editor;
 #[cfg(any(target_arch = "arm", test))]
 mod fdt;
@@ -155,15 +155,13 @@ pub extern "C" fn armv7_h3_production_rust_entry(argc: i32, argv: *const *const 
         let disk_base = parse_h3_hex_argument(argc, argv, 0)?;
         let disk_size = parse_h3_hex_argument(argc, argv, 1)?;
         let fdt_base = parse_h3_hex_argument(argc, argv, 2)?;
-        let fdt_base = u32::try_from(fdt_base)
-            .map_err(|_| "U-Boot FDT address does not fit AArch32")?;
+        let fdt_base =
+            u32::try_from(fdt_base).map_err(|_| "U-Boot FDT address does not fit AArch32")?;
         Ok::<_, &'static str>((disk_base, disk_size, fdt_base))
     })();
 
     match parsed {
-        Ok((disk_base, disk_size, fdt_base)) => {
-            os::armv7::boot_h3(fdt_base, disk_base, disk_size)
-        }
+        Ok((disk_base, disk_size, fdt_base)) => os::armv7::boot_h3(fdt_base, disk_base, disk_size),
         Err(error) => {
             os::armv7::set_h3_platform();
             os::armv7::console_initialize();
