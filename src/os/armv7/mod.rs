@@ -246,19 +246,12 @@ fn choose_heap(
 
     let map_pointer = unsafe { ptr::addr_of_mut!(PREBOOT_MEMORY_MAP).cast::<MemoryEntry>() };
     let map = unsafe { core::slice::from_raw_parts_mut(map_pointer, MEMORY_MAP_CAPACITY) };
-    let summary = armv7_memory::build_from_fdt(
-        fdt_bytes,
-        fdt_base,
-        &reservations[..reservation_count],
-        map,
-    )
-    .map_err(|error| {
-        println!(
-            "ARMV7: FDT MEMORY MAP ERROR: {}",
-            error.as_str()
-        );
-        "could not build the initial FDT memory map"
-    })?;
+    let summary =
+        armv7_memory::build_from_fdt(fdt_bytes, fdt_base, &reservations[..reservation_count], map)
+            .map_err(|error| {
+                println!("ARMV7: FDT MEMORY MAP ERROR: {}", error.as_str());
+                "could not build the initial FDT memory map"
+            })?;
 
     // A reservation is clipped to declared RAM by the map builder. Require
     // the complete RAM-backed disk to appear as Reserved, otherwise a bad
