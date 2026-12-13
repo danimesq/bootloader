@@ -41,14 +41,14 @@ Both partitions contain the same kernel/initfs payload in their intended roles: 
 Build U-Boot v2026.10 with orangepi_pc_defconfig, enabling the test boot command used by CI. Then build the real ARMv7 kernel ELF and official initfs archive, and create the image:
 
 ~~~sh
-scripts/build-orangepi-pc-sd-image.sh \
+bash scripts/build-orangepi-pc-sd-image.sh \
   /path/to/kernel.elf \
   /path/to/initfs.img \
   /path/to/redoxfs-ar \
   /path/to/u-boot-sunxi-with-spl.bin \
   build/orangepi-pc-redox-sd.img
 
-scripts/test-orangepi-pc-qemu.sh \
+bash scripts/test-orangepi-pc-qemu.sh \
   build/orangepi-pc-redox-sd.img \
   build/orangepi-pc-qemu.log
 ~~~
