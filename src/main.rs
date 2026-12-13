@@ -150,6 +150,10 @@ fn parse_h3_hex_argument(
 #[cfg(all(target_arch = "arm", feature = "armv7-h3"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn armv7_h3_production_rust_entry(argc: i32, argv: *const *const u8) -> ! {
+    // Select the H3 console before the stack-guard check emits its first log.
+    // Otherwise the shared print path still targets QEMU virt's unmapped PL011.
+    os::armv7::set_h3_platform();
+    os::armv7::console_initialize();
     check_armv7_boot_stack_guard("h3-rust-entry");
     let parsed = (|| {
         let disk_base = parse_h3_hex_argument(argc, argv, 0)?;
