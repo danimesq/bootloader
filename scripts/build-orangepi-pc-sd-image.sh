@@ -46,7 +46,7 @@ done
 # GitHub-hosted runners execute as an unprivileged user; local root runs need
 # no sudo wrapper.
 SUDO=()
-if [[ \${EUID} -ne 0 ]]; then
+if [[ ${EUID} -ne 0 ]]; then
     command -v sudo >/dev/null || {
         echo "ERROR: sudo is required to create and mount loop partitions" >&2
         exit 1
@@ -64,10 +64,10 @@ MOUNT_DIR=""
 
 cleanup() {
     if [[ -n "$MOUNT_DIR" ]]; then
-        "\${SUDO[@]}" umount "$MOUNT_DIR" >/dev/null 2>&1 || true
+        "${SUDO[@]}" umount "$MOUNT_DIR" >/dev/null 2>&1 || true
     fi
     if [[ -n "$LOOP_DEVICE" ]]; then
-        "\${SUDO[@]}" losetup -d "$LOOP_DEVICE" >/dev/null 2>&1 || true
+        "${SUDO[@]}" losetup -d "$LOOP_DEVICE" >/dev/null 2>&1 || true
     fi
     rm -rf "$WORK_DIR"
 }
@@ -109,33 +109,33 @@ SFDISK
 
 # Attach the MBR partitions so the FAT volume can be populated. Partition 1
 # begins at 4 MiB; partition 2 begins at 68 MiB and is a raw RedoxFS image.
-LOOP_DEVICE=$("\${SUDO[@]}" losetup --find --show --partscan "$OUTPUT_IMAGE")
+LOOP_DEVICE=$("${SUDO[@]}" losetup --find --show --partscan "$OUTPUT_IMAGE")
 if command -v udevadm >/dev/null; then
-    "\${SUDO[@]}" udevadm settle --timeout=10 || true
+    "${SUDO[@]}" udevadm settle --timeout=10 || true
 fi
-PART1="\${LOOP_DEVICE}p1"
-PART2="\${LOOP_DEVICE}p2"
+PART1="${LOOP_DEVICE}p1"
+PART2="${LOOP_DEVICE}p2"
 
 [[ -b "$PART1" && -b "$PART2" ]] || {
     echo "ERROR: loop partition devices were not created for $LOOP_DEVICE" >&2
     exit 1
 }
 
-"\${SUDO[@]}" mkfs.vfat -F 32 -n REDOXBOOT "$PART1"
+"${SUDO[@]}" mkfs.vfat -F 32 -n REDOXBOOT "$PART1"
 MOUNT_DIR="$WORK_DIR/boot"
 mkdir -p "$MOUNT_DIR"
-"\${SUDO[@]}" mount "$PART1" "$MOUNT_DIR"
-"\${SUDO[@]}" mkdir -p "$MOUNT_DIR/redox"
-"\${SUDO[@]}" install -m 0644 "$KERNEL_ELF" "$MOUNT_DIR/redox/kernel.elf"
-"\${SUDO[@]}" install -m 0644 "$INITFS_IMAGE" "$MOUNT_DIR/redox/initfs.img"
-"\${SUDO[@]}" install -m 0644 "$ROOT_TREE/etc/armv7-board-profile" "$MOUNT_DIR/redox/README.txt"
+"${SUDO[@]}" mount "$PART1" "$MOUNT_DIR"
+"${SUDO[@]}" mkdir -p "$MOUNT_DIR/redox"
+"${SUDO[@]}" install -m 0644 "$KERNEL_ELF" "$MOUNT_DIR/redox/kernel.elf"
+"${SUDO[@]}" install -m 0644 "$INITFS_IMAGE" "$MOUNT_DIR/redox/initfs.img"
+"${SUDO[@]}" install -m 0644 "$ROOT_TREE/etc/armv7-board-profile" "$MOUNT_DIR/redox/README.txt"
 sync
-"\${SUDO[@]}" umount "$MOUNT_DIR"
+"${SUDO[@]}" umount "$MOUNT_DIR"
 MOUNT_DIR=""
 
-"\${SUDO[@]}" dd if="$ROOTFS_IMAGE" of="$PART2" bs=4M conv=fsync status=none
+"${SUDO[@]}" dd if="$ROOTFS_IMAGE" of="$PART2" bs=4M conv=fsync status=none
 sync
-"\${SUDO[@]}" losetup -d "$LOOP_DEVICE"
+"${SUDO[@]}" losetup -d "$LOOP_DEVICE"
 LOOP_DEVICE=""
 
 # The Allwinner H3 BootROM looks for the SPL image at sector 16 (8 KiB).
