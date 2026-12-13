@@ -89,3 +89,21 @@ $(PRODUCTION_LOADER): $(SOURCE)/Cargo.toml $(SOURCE)/Cargo.lock $(SOURCE)/rust-t
 		--bin bootloader \
 		-- \
 		--emit link="$@"
+
+
+# Allwinner H3 production loader. Separate entry/linker contract from QEMU virt.
+H3_PRODUCTION_LOADER:=$(BUILD)/build/armv7-h3-production-loader.elf
+
+.PHONY: production-loader-h3
+production-loader-h3: $(H3_PRODUCTION_LOADER)
+
+$(H3_PRODUCTION_LOADER): $(SOURCE)/Cargo.toml $(SOURCE)/Cargo.lock $(SOURCE)/rust-toolchain.toml $(SOURCE)/linker/armv7a-allwinner-h3-production.ld $(SOURCE)/asm/armv7/production-entry-h3.S $(shell find $(SOURCE)/src -type f)
+	mkdir -p "$(dir $(H3_PRODUCTION_LOADER))"
+	RUSTFLAGS="-C target-cpu=cortex-a7 -C panic=abort -C link-arg=-T$(SOURCE)/linker/armv7a-allwinner-h3-production.ld -C link-arg=--gc-sections" \
+	cargo rustc \
+		--manifest-path="$(SOURCE)/Cargo.toml" \
+		$(CARGO_ARGS) \
+		--features "bootloader,armv7-h3" \
+		--bin bootloader \
+		-- \
+		--emit link="$@"
