@@ -29,6 +29,8 @@ The detailed [H3 / Orange Pi PC hardware inventory](https://github.com/danimesq/
 QEMU's `orangepi-pc` machine does **not synthesize a guest FDT for the Redox kernel handoff** in this boot path. The earlier attempt to use `-machine orangepi-pc,dumpdtb=...` timed out and produced no DTB; do not describe that as a QEMU-generated device tree or depend on it.
 
 The CI now captures the control FDT compiled into the exact U-Boot v2026.10 build made with `orangepi_pc_defconfig`. That defconfig selects:
+The workflow also runs `scripts/validate-orangepi-pc-fdt.sh` against this exact DTB. It checks the UART0 compatible/register shift/width and enabled status, the `arm,gic-400` register ranges, the architected timer's PPI 14, and the H3 CCU binding. This is a static DTB contract test only; it does not claim runtime FDT fixups or live MMIO behavior.
+
 
 ```
 CONFIG_DEFAULT_DEVICE_TREE="sun8i-h3-orangepi-pc"
