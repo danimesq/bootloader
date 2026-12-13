@@ -2,15 +2,17 @@
 
 **Status:** planning only. No dependency upgrade or adapter migration is performed by this document.
 
-**Planning baseline:** 2026-12-12.
+**Planning baseline:** 2026-12-13.
+
+**Scheduling status:** deferred until Redox is confirmed booting and operating on the physical Orange Pi One (Allwinner H3) with the current RedoxFS 0.8 stack. This document is a post-hardware-milestone plan, not authorization to begin the migration now.
 
 ## Current position and sequencing
 
-The maintained bootloader currently declares RedoxFS 0.8 in `Cargo.toml`. The ARMv7 handoff work also uses the 0.8 API. Keep that dependency and lockfile stable while the current QEMU boot is being diagnosed.
+The maintained bootloader currently declares RedoxFS 0.8 in `Cargo.toml`. The ARMv7 handoff work also uses the 0.8 API, and that version already compiles for ARMv7 without changes to the RedoxFS repository. Keep that dependency, lockfile, adapter and matching CI tooling stable while the QEMU handoff is completed and Redox is brought up on the physical Orange Pi.
 
-The immediate objective remains reaching the real ARMv7 kernel entry (`startup::kmain`) with the current bootloader. The filesystem-open timeout does not, on its own, prove that RedoxFS 0.8 needs a source change. First isolate the bootloader transport, disk adapter, execution/stack behavior, and the actual first disk request.
+The immediate objectives are (1) reaching the real ARMv7 kernel entry (`startup::kmain`) with the current bootloader and RedoxFS 0.8, then (2) getting Redox booting and operating on the physical Orange Pi with that same stack. The filesystem-open timeout does not, on its own, prove that RedoxFS 0.8 needs a source change. First isolate the bootloader transport, disk adapter, execution/stack behavior, and the actual first disk request.
 
-Do not upgrade to 0.9+ during this kmain investigation. Do not change the RedoxFS repository merely to complete the current bootloader-owned ARMv7 bring-up. Revisit RedoxFS source only if a reproducible library defect or target-compatibility blocker is demonstrated.
+Do not upgrade to 0.9+ during the kmain investigation or the initial Orange Pi bring-up. The 0.9.1 integration begins only after the board is already running Redox with RedoxFS 0.8. Do not change the RedoxFS repository merely to complete the current bootloader-owned ARMv7 bring-up. Revisit RedoxFS source only if a reproducible library defect or target-compatibility blocker is demonstrated.
 
 ## API changes to account for
 
@@ -75,15 +77,16 @@ Audit `pollster`, `libc`, and other dependencies/features for firmware and no_st
 
 ### 5. Migrate and test one backend at a time
 
-Use this order unless test evidence justifies another sequence:
+After the Orange Pi RedoxFS 0.8 hardware gate is satisfied, use this order unless test evidence justifies another sequence:
 
-1. establish x86_64 BIOS/UEFI as a reference backend and create focused adapter tests;
-2. migrate ARMv7 using the validated 0.9+ core, then prove the ARMv7 boot path and persistent filesystem behavior with the async adapter;
-3. migrate AArch64 UEFI and validate its real kernel handoff and filesystem path;
-4. migrate RISC-V UEFI and validate its real kernel handoff and filesystem path;
-5. rerun the x86_64 BIOS/UEFI regression matrix and the complete cross-architecture CI matrix.
+1. establish x86_64 BIOS/UEFI as a reference backend and create focused adapter tests without changing the active ARMv7 baseline;
+2. migrate ARMv7 to the validated RedoxFS 0.9.1 API and prove the physical Orange Pi boot path plus persistent filesystem behavior with the async adapter;
+3. complete the ARMv7 kernel/userspace/storage compatibility audit against the maintained RedoxFS userspace;
+4. migrate AArch64 UEFI and validate its real kernel handoff and filesystem path against the maintained RedoxFS line;
+5. migrate RISC-V UEFI and validate its real kernel handoff and filesystem path against the maintained RedoxFS line;
+6. rerun the x86_64 BIOS/UEFI regression matrix and the complete cross-architecture CI matrix.
 
-This puts the newly supported ARMv7 target first in the post-bring-up migration sequence, then advances AArch64 and RISC-V as required by the Rdux multi-architecture roadmap. The ARMv7 implementation must not be used as a reason to weaken or remove other architecture coverage.
+This keeps the first RedoxFS 0.9.1 consumer migration on ARMv7, but only after Redox is already operating on the Orange Pi with 0.8. AArch64 and RISC-V follow after the updated ARMv7 stack is complete. No architecture coverage may be weakened to achieve this sequence.
 
 ## Acceptance criteria
 
