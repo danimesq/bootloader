@@ -13,6 +13,14 @@ The current ARMv7 bring-up deliberately uses RedoxFS **0.8**. This dependency al
 No RedoxFS source change, crate-version bump, or replacement filesystem is required for the current milestone. The current dependency and lockfile stay on 0.8 until that later migration is deliberately opened.
 
 
+## 🌈 Current verified status (2026-12-13)
+
+**The production QEMU handoff is now verified through the real kernel's kmain and scheduler entry.** The latest bootloader workflow run [49064183863](https://github.com/danimesq/bootloader/actions/runs/49064183863), on HEAD `4d976f0ed3ebb24888f55403f362fb76c769ac31`, passed all seven jobs, including the paired production loader/kernel QEMU test. Its serial evidence includes the complete TLBIALL barrier sequence, active kernel page tables, memory/per-CPU/allocator/logger/device initialization, `ARMV7: KMAIN ENTERED`, and scheduler entry.
+
+This establishes a **single-core QEMU `virt` ARMv7-A milestone**, not a complete Redox OS boot. The test initfs is only an 8-byte magic fixture; the later bootstrap-executable assertion is outside the accepted kmain gate. First userspace execution remains open. Orange Pi One / Allwinner H3 hardware, board-specific peripherals, and SMP remain unvalidated.
+
+The detailed staged descriptions below preserve the history and design rationale of the implementation. Where their old "still required", "pending", or "not yet" wording conflicts with this status snapshot, this verified status takes precedence. The next bootloader phase is to separate QEMU-specific assumptions from reusable ARMv7 logic and add a distinct H3/Orange Pi path without regressing the approved QEMU path.
+
 The current branch establishes the shared boot ABI and preflight validator,
 keeps the isolated AArch32 entry/FDT/memory-map smoke executable, and wires an
 experimental QEMU-virt production backend around the FDT allocator, VirtIO-
