@@ -147,7 +147,7 @@ jobs:
           ./scripts/config --disable SYS_DCACHE_OFF
           ./scripts/config --set-val BOOTDELAY 0
           ./scripts/config --set-str BOOTCOMMAND \
-            'mmc dev 0; if fatload mmc 0:1 0x42000000 redox/loader.elf; then if mmc read 0x44000000 0x22000 0x40000; then setenv redox_fdt_addr ${fdtcontroladdr}; setenv autostart yes; echo ORANGEPI_PC_REDOXFS_RAM_LOAD_OK; dcache off; icache off; bootelf -p -d ${redox_fdt_addr} 0x42000000 0x44000000 0x08000000 ${redox_fdt_addr}; else echo ORANGEPI_PC_REDOXFS_RAM_LOAD_FAILED; fi; else echo ORANGEPI_PC_H3_LOADER_LOAD_FAILED; fi'
+            'mmc dev 0; if fatload mmc 0:1 0x42000000 redox/loader.elf; then if mmc read 0x44000000 0x22000 0x40000; then setenv redox_fdt_addr ${fdtcontroladdr}; setenv autostart yes; echo ORANGEPI_PC_REDOXFS_RAM_LOAD_OK; dcache; icache; icache off; dcache off; dcache; icache; bootelf -p -d ${redox_fdt_addr} 0x42000000 0x44000000 0x08000000 ${redox_fdt_addr}; else echo ORANGEPI_PC_REDOXFS_RAM_LOAD_FAILED; fi; else echo ORANGEPI_PC_H3_LOADER_LOAD_FAILED; fi'
           make olddefconfig
 
           grep -q '^CONFIG_USE_BOOTCOMMAND=y$' .config
