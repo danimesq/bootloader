@@ -4,7 +4,7 @@
 #[macro_export]
 macro_rules! print {
     ($($arg:tt)*) => {{
-        $crate::os::armv7::serial::write_fmt(core::format_args!($($arg)*));
+        $crate::os::armv7::console_write_fmt(core::format_args!($($arg)*));
     }};
 }
 
