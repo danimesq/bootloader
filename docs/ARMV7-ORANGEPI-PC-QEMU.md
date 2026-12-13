@@ -231,3 +231,13 @@ RAM-backed filesystem attachment, final handoff and the real kernel marker
 `ARMV7: KMAIN ENTERED`. Until that workflow passes, this is an implementation
 and test contract, not a verified H3 production boot. The RAM image is reserved
 from both the bootloader heap and the final kernel `KernelArgs.areas` map.
+
+
+Before `bootelf`, the QEMU H3 boot command explicitly runs
+`dcache off; icache off` after the SD read has completed and sets
+`autostart=yes`. This is intentional: U-Boot's `bootelf` command invokes
+the application entry directly and does not call Linux's
+`cleanup_before_linux()` path. On ARMv7, U-Boot's D-cache disable path flushes
+the data cache and disables the MMU; the I-cache is then disabled as well.
+The H3 loader therefore receives the physical-addressing, MMU/cache-disabled
+entry state required by its startup and memory-discovery code.
