@@ -253,7 +253,10 @@ fn choose_heap(
         map,
     )
     .map_err(|error| {
-        println!("ARMV7: FDT MEMORY MAP ERROR: {}", error.as_str());
+        println!(
+            "ARMV7: FDT MEMORY MAP ERROR: {}",
+            error.as_str()
+        );
         "could not build the initial FDT memory map"
     })?;
 
