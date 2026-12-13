@@ -28,9 +28,8 @@ const PHYS_OFFSET: u64 = 0x8000_0000;
 const DIRECT_MAP_LIMIT: u64 = 0x8000_0000;
 const VIRTUAL_ADDRESS_LIMIT: u64 = 1u64 << 32;
 // The active platform backend supplies its UART MMIO range.
-// 512 MiB of 4 KiB-mapped RAM needs 256 L3 tables before the
-// loader, kernel image and MMIO mappings are added.
-// H3 exposes 1 GiB RAM: keep a full direct-map page-table budget plus kernel/MMIO tables.
+// Budget enough L3 tables for the H3 1 GiB direct map, plus the
+// loader, kernel image and MMIO mappings. QEMU virt uses a smaller subset.
 const PAGE_TABLE_COUNT: usize = 1024;
 const MAX_MAPPINGS: usize = 512;
 
