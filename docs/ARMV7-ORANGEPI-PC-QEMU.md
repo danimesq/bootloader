@@ -6,15 +6,15 @@ The existing ARMv7 QEMU virt path remains the approved generic reference. This i
 
 The QEMU machine is **Orange Pi PC**, not an exact Orange Pi One model. It gives us a repeatable H3-family environment for CPU, interrupt, timer, UART, SD/MMC and selected peripheral work. It does not prove that the Orange Pi One board itself is already supported.
 
-The first CI gate is deliberately narrow:
+The original CI milestone was the BootROM/SPL/U-Boot/SD transport path. The current H3 workflow extends that milestone into a production-loader and kernel-handoff test:
 
 1. QEMU's Allwinner BootROM loads the U-Boot SPL bundle from the SD image.
-2. U-Boot initializes the H3 SD/MMC path.
-3. U-Boot reads the real ARMv7 Redox kernel ELF and initfs from the FAT32 boot partition.
-4. U-Boot reads sectors from the raw RedoxFS partition.
-5. CI preserves the SD image and serial log.
+2. U-Boot loads the H3 production-loader ELF from FAT32 and stages the full 128 MiB raw RedoxFS partition in RAM.
+3. U-Boot copies its control FDT into a writable, 1 MiB runtime buffer and asks `bootelf -d` to apply the normal FDT setup/fixups.
+4. The H3 loader consumes that same post-fixup FDT plus the RAM-backed RedoxFS descriptor, opens RedoxFS 0.8, and loads the real kernel and initfs.
+5. The loader builds the ARMv7 handoff and CI requires the real kernel marker `ARMV7: KMAIN ENTERED`.
 
-This is a **BootROM/SPL/U-Boot/SD-image transport test**, not a Redox kernel boot on H3. The existing QEMU-virt production adapter remains separate until a native H3 platform backend is implemented.
+The H3 end-to-end gate is **not yet passing**. The known-good QEMU-virt production path remains a separate control; the H3 adapter does not reuse its PL011/VirtIO devices.
 
 ## 🌈 QEMU machine coverage
 
@@ -41,7 +41,7 @@ After building SPL/U-Boot, the workflow copies `u-boot.dtb`, decompiles it to DT
 - `orangepi-pc-u-boot-control.dtb`: raw DTB compiled by the pinned U-Boot build;
 - `orangepi-pc-u-boot-control.dts`: decompiled tree for review.
 
-This is the actual board control tree selected by the tested U-Boot configuration, not a runtime dump from QEMU and not yet proof of the exact FDT bytes passed to a future Redox kernel. U-Boot may fix up the tree before handing it to a kernel; that runtime handoff must be captured and compared when the H3 loader/kernel handoff is implemented.
+This artifact is the static board control tree selected by the tested U-Boot configuration, not a runtime dump from QEMU. It intentionally does not contain a root `/memory` node: the H3 DRAM size is discovered by U-Boot at runtime. The H3 boot command copies the control tree to writable RAM at `0x41000000` with a 1 MiB capacity, then invokes `bootelf -d` on that copy. U-Boot's `image_setup_libfdt()` path calls ARM's `arch_fixup_fdt()`, which uses the detected `gd->dram[]` banks to populate the runtime memory node. The same runtime FDT address is also passed as the loader's third `argv` argument. The compiled artifact therefore proves only the static peripheral contract; the H3 QEMU boot log is the evidence for reaching the post-fixup parser.
 
 Use this control FDT to inventory the H3 resources: root model/compatibles, `/memory`, `/chosen/stdout-path`, UART0, CCU, PIO, GIC, the ARM architected timer, the Allwinner PIT, MMC0, EMAC, USB and TWI. Keep the Orange Pi One comparison separate: its own DTB and board wiring remain authoritative for the physical board.
 
@@ -212,14 +212,19 @@ The H3 production-loader target is separate from the QEMU-virt loader:
 `build/armv7-h3-production-loader.elf` with an H3-specific linker script and
 entry shim. U-Boot's `bootelf -p` invokes the ELF entry using the documented
 AArch32 `argc/argv` convention; the loader accepts three hexadecimal arguments:
-the RAM-backed raw RedoxFS base, its byte length, and the U-Boot control-FDT
+the RAM-backed raw RedoxFS base, its byte length, and the post-fixup runtime-FDT
 physical address.
 
 The CI boot command reads the complete 128 MiB raw RedoxFS partition from LBA
-139264 into RAM at `0x44000000`, loads `/redox/loader.elf` from FAT32, then
-uses `bootelf -p -d` to load the H3 ELF segments and prepare the FDT. The
-loader opens RedoxFS through a read-only RAM-backed `redoxfs::Disk`; it does
-not use the QEMU-virt VirtIO transport on H3.
+139264 into RAM at `0x44000000`, loads `/redox/loader.elf` from FAT32, and
+moves the U-Boot control FDT to writable RAM at `0x41000000` with a 1 MiB
+buffer. The command then uses `bootelf -p -d <runtime-fdt> <loader-elf>
+<ramdisk-base> <ramdisk-size> <runtime-fdt>`: `-d` prepares the FDT through
+U-Boot's normal image setup path, while the final repeated FDT argument remains
+in the application's `argv`. The latter is required because U-Boot consumes
+the `-d` option before invoking the ELF entry. The loader opens RedoxFS through
+a read-only RAM-backed `redoxfs::Disk`; it does not use the QEMU-virt VirtIO
+transport on H3.
 
 The H3 console uses DesignWare UART0 at `0x01c28000`, with the DTB's
 32-bit register width and shift of 2. It deliberately preserves the clock,
