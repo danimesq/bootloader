@@ -1,9 +1,8 @@
-//! Headless ARMv7-A/QEMU-virt platform backend.
+//! Headless ARMv7-A platform backends.
 //!
-//! The initial production backend uses the QEMU virt PL011 console and
-//! FDT-discovered VirtIO-MMIO block transport. It expects entry with the MMU
-//! and caches disabled; the incoming r2 register supplies the FDT address.
-//! A zero r2 is accepted only for the QEMU Generic Loader test fixture.
+//! QEMU virt uses PL011 plus FDT-discovered VirtIO-MMIO. Allwinner H3 uses
+//! UART0 and a read-only RedoxFS image staged in RAM by U-Boot. Both enter
+//! with the MMU and caches disabled, but have separate entry/linker paths.
 
 use alloc::alloc::{GlobalAlloc, Layout};
 use core::{
