@@ -5,6 +5,14 @@ The goal is to make each pull request build on a stable contract and prove one
 new capability without pretending that a compile-only check is a successful boot.
 
 ## 🌈 Scope of the current PR
+## 🌈 RedoxFS version policy and Orange Pi milestone
+
+The current ARMv7 bring-up deliberately uses RedoxFS **0.8**. This dependency already compiles for ARMv7 without changing the RedoxFS repository, and the production loader has its matching synchronous disk adapter. Keep that known integration stable while completing the QEMU handoff and the first physical-board boot.
+
+**Do not migrate the bootloader to RedoxFS 0.9.1 during the current ARMv7 handoff work.** The 0.9.1 asynchronous API integration is scheduled for a later phase, only after Redox is already booting and operating on the physical Orange Pi One (Allwinner H3). It will be a separate consumer-integration change, not a prerequisite for reaching `startup::kmain` or for the first Orange Pi bring-up.
+
+No RedoxFS source change, crate-version bump, or replacement filesystem is required for the current milestone. The current dependency and lockfile stay on 0.8 until that later migration is deliberately opened.
+
 
 The current branch establishes the shared boot ABI and preflight validator,
 keeps the isolated AArch32 entry/FDT/memory-map smoke executable, and wires an
