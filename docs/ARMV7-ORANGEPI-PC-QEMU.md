@@ -23,6 +23,8 @@ QEMU documents the orangepi-pc machine as an Allwinner H3 board with Cortex-A7 S
 QEMU can either load an executable directly with -kernel, or emulate the Allwinner BootROM and load the first-stage bootloader from an SD card passed with -sd. This CI uses the second route because it exercises the SD boot-media layout rather than bypassing it.
 
 ## 🌈 U-Boot control FDT artifact
+The detailed [H3 / Orange Pi PC hardware inventory](https://github.com/danimesq/kernel/blob/armv7-m3-qemu-h3-kernel-boot/docs/ARMV7-H3-ORANGEPI-PC-HARDWARE-INVENTORY.md) records each declared binding, register range, interrupt, clock/reset dependency, board pin and emulation gap. In particular, the FDT declares PIO/R_PIO and the H3 USB PHY, but QEMU v8.2.2 does not model those MMIO blocks; the UART and EHCI/OHCI devices are instantiated directly by the machine. Therefore a successful QEMU peripheral test must not be reported as PIO pinmux or USB PHY validation.
+
 
 QEMU's `orangepi-pc` machine does **not synthesize a guest FDT for the Redox kernel handoff** in this boot path. The earlier attempt to use `-machine orangepi-pc,dumpdtb=...` timed out and produced no DTB; do not describe that as a QEMU-generated device tree or depend on it.
 
@@ -98,12 +100,12 @@ The present production adapter in src/os/armv7/ is QEMU-virt-specific: it initia
 
 The kernel already has generic FDT-based serial discovery, including an NS16550/DW-APB UART path, but this does not by itself establish the H3 clocks, pinmux, interrupt routing or UART clock configuration. The current ARMv7 tree has no native Allwinner H3 SD/MMC host driver; the existing block path is VirtIO-MMIO for QEMU virt. The native controller daemon belongs in the active userspace drivers tree inside `danimesq/base`, at `drivers/storage/sunxi-mmc/`, not in the archived standalone `redox-os/drivers` repository. The kernel should expose only the generic FDT/MMIO/IRQ/memory facilities required by that daemon; base owns the daemon, Cargo workspace membership, initfs packaging and service ordering.
 
-The Orange Pi PC H3 DTS declares both timer blocks. The ARM architected timer node uses compatible `arm,armv7-timer` and four PPIs; the existing Redox ARMv7 generic-timer code deliberately selects interrupt index 1, the non-secure physical timer. That is the first timer path to validate on H3. Separately, the SoC exposes an Allwinner PIT at `0x01c20c00`, compatible `allwinner,sun8i-a23-timer`, clocked from the 24 MHz oscillator and using SPI interrupts 18/19. The PIT is an additional H3 timer block, not evidence that the architected timer is absent or unusable.
+The Orange Pi PC H3 DTS declares both timer blocks. The ARM architected timer node uses compatible `arm,armv7-timer` and four PPIs; the existing Redox ARMv7 generic-timer code deliberately selects interrupt index 1, the non-secure physical timer (PPI 14). This is the first timer path to validate on H3. Separately, the SoC exposes an Allwinner PIT at `0x01c20c00`, compatible `allwinner,sun8i-a23-timer`, clocked from the 24 MHz oscillator and using SPI interrupts 18/19. The PIT is an additional H3 timer block, not evidence that the architected timer is absent or unusable.
 
 The next implementation gates should remain separate and evidence-driven:
 
 1. **H3 early platform discovery:** review the captured U-Boot control FDT; validate RAM/reserved regions and inventory UART0, CCU, PIO, GIC, architected timer, Allwinner PIT, MMC0, EMAC, USB and TWI nodes before touching controller registers.
-2. **Serial and interrupt path:** preserve U-Boot's already-configured H3 DesignWare UART until the CCU-derived UART clock/divisor is implemented; then validate GIC delivery and the architected non-secure physical timer on QEMU.
+2. **Serial and interrupt path:** the kernel now preserves U-Boot's already-configured H3 DesignWare UART because the generic 16550 initializer writes divisor 1 for a legacy 1.8432 MHz input clock. Keep that safeguard until the CCU-derived UART clock/divisor is implemented; then validate GIC delivery and the architected non-secure physical timer on QEMU.
 3. **Native SD/MMC driver:** implement `danimesq/base/drivers/storage/sunxi-mmc/` as a userspace daemon, starting with bounded PIO command and read paths.
 4. **RedoxFS block adapter:** expose the SD/MMC device through the existing base block-driver abstractions and validate read-only access/integrity of the raw second partition.
 5. **Redox H3 hand-off:** add the H3-specific kernel/loader hand-off, keeping it separate from the current PL011/VirtIO-only QEMU-virt adapter.
