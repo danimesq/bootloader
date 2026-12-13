@@ -44,14 +44,19 @@ mod armv7_lpae;
 mod armv7_memory;
 #[cfg(any(target_arch = "arm", test))]
 mod armv7_virtio;
+#[cfg(any(target_arch = "arm", test))]
+mod armv7_ramdisk;
 mod editor;
 #[cfg(any(target_arch = "arm", test))]
 mod fdt;
 mod logger;
 mod serial_16550;
 
-#[cfg(target_arch = "arm")]
+#[cfg(all(target_arch = "arm", not(feature = "armv7-h3")))]
 core::arch::global_asm!(include_str!("../asm/armv7/production-entry.S"));
+
+#[cfg(all(target_arch = "arm", feature = "armv7-h3"))]
+core::arch::global_asm!(include_str!("../asm/armv7/production-entry-h3.S"));
 
 #[cfg(target_arch = "arm")]
 unsafe extern "C" {
@@ -87,11 +92,92 @@ fn check_armv7_boot_stack_guard(stage: &str) {
     }
 }
 
-#[cfg(target_arch = "arm")]
+#[cfg(all(target_arch = "arm", not(feature = "armv7-h3")))]
 #[unsafe(no_mangle)]
 pub extern "C" fn armv7_production_rust_entry(fdt_argument: u32) -> ! {
     check_armv7_boot_stack_guard("rust-entry");
     os::armv7::boot(fdt_argument)
+}
+
+/// Parse a hexadecimal U-Boot bootelf argument without allocating or relying
+/// on UTF-8. U-Boot passes arguments as NUL-terminated strings in argv.
+#[cfg(all(target_arch = "arm", feature = "armv7-h3"))]
+fn parse_h3_hex_argument(
+    argc: i32,
+    argv: *const *const u8,
+    index: usize,
+) -> Result<u64, &'static str> {
+    if argc <= index as i32 || argv.is_null() {
+        return Err("missing U-Boot bootelf argument");
+    }
+    let mut cursor = unsafe { *argv.add(index) };
+    if cursor.is_null() {
+        return Err("null U-Boot bootelf argument");
+    }
+
+    let mut value = 0u64;
+    let mut digits = 0usize;
+    if unsafe { *cursor } == b'0' && unsafe { *cursor.add(1) } == b'x' {
+        cursor = unsafe { cursor.add(2) };
+    }
+    loop {
+        let byte = unsafe { *cursor };
+        if byte == 0 {
+            break;
+        }
+        let digit = match byte {
+            b'0'..=b'9' => u64::from(byte - b'0'),
+            b'a'..=b'f' => u64::from(byte - b'a' + 10),
+            b'A'..=b'F' => u64::from(byte - b'A' + 10),
+            _ => return Err("U-Boot bootelf arguments must be hexadecimal"),
+        };
+        value = value
+            .checked_mul(16)
+            .and_then(|value| value.checked_add(digit))
+            .ok_or("U-Boot bootelf argument overflow")?;
+        digits += 1;
+        cursor = unsafe { cursor.add(1) };
+    }
+    if digits == 0 {
+        return Err("empty U-Boot bootelf argument");
+    }
+    Ok(value)
+}
+
+/// U-Boot bootelf invokes an AArch32 ELF entry using main(argc, argv).
+/// argv[0] = RAM-backed RedoxFS base, argv[1] = byte length,
+/// argv[2] = U-Boot control FDT physical address.
+#[cfg(all(target_arch = "arm", feature = "armv7-h3"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn armv7_h3_production_rust_entry(
+    argc: i32,
+    argv: *const *const u8,
+) -> ! {
+    check_armv7_boot_stack_guard("h3-rust-entry");
+    let parsed = (|| {
+        let disk_base = parse_h3_hex_argument(argc, argv, 0)?;
+        let disk_size = parse_h3_hex_argument(argc, argv, 1)?;
+        let fdt_base = parse_h3_hex_argument(argc, argv, 2)?;
+        let fdt_base = u32::try_from(fdt_base)
+            .map_err(|_| "U-Boot FDT address does not fit AArch32")?;
+        Ok::<_, &'static str>((disk_base, disk_size, fdt_base))
+    })();
+
+    match parsed {
+        Ok((disk_base, disk_size, fdt_base)) => {
+            os::armv7::boot_h3(fdt_base, disk_base, disk_size)
+        }
+        Err(error) => {
+            os::armv7::set_h3_platform();
+            os::armv7::console_initialize();
+            println!("ARMV7: H3 BOOT ARGUMENT ERROR: {}", error);
+            loop {
+                unsafe {
+                    core::arch::asm!("wfi", options(nomem, nostack, preserves_flags));
+                }
+            }
+        }
+    }
 }
 
 const KIBI: usize = 1024;
