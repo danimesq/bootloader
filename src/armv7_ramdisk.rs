@@ -15,8 +15,11 @@ fn read_range(block: u64, length: usize, disk_size: u64) -> Result<(u64, u64), R
     if length == 0 {
         return Ok((0, 0));
     }
-    let offset = block.checked_mul(redoxfs::BLOCK_SIZE).ok_or(RamDiskError::ReadOutOfRange)?;
-    let end = offset.checked_add(length as u64)
+    let offset = block
+        .checked_mul(redoxfs::BLOCK_SIZE)
+        .ok_or(RamDiskError::ReadOutOfRange)?;
+    let end = offset
+        .checked_add(length as u64)
         .filter(|end| *end <= disk_size)
         .ok_or(RamDiskError::ReadOutOfRange)?;
     Ok((offset, end))
@@ -41,17 +44,26 @@ impl RamBackedDisk {
             return Err("RAM-backed RedoxFS size is not page-aligned");
         }
         if base == 0
-            || base.checked_add(size).filter(|end| *end <= (u32::MAX as u64) + 1).is_none()
+            || base
+                .checked_add(size)
+                .filter(|end| *end <= (u32::MAX as u64) + 1)
+                .is_none()
             || base > usize::MAX as u64
             || size > usize::MAX as u64
         {
             return Err("RAM-backed RedoxFS range is outside the AArch32 address space");
         }
-        Ok(Self { base: base as usize, size })
+        Ok(Self {
+            base: base as usize,
+            size,
+        })
     }
 
     pub(crate) fn physical_range(self) -> crate::fdt::PhysicalRange {
-        crate::fdt::PhysicalRange { base: self.base as u64, size: self.size }
+        crate::fdt::PhysicalRange {
+            base: self.base as u64,
+            size: self.size,
+        }
     }
 }
 
@@ -62,7 +74,9 @@ impl redoxfs::Disk for RamBackedDisk {
         if buffer.is_empty() {
             return Ok(0);
         }
-        let source = self.base.checked_add(offset as usize)
+        let source = self
+            .base
+            .checked_add(offset as usize)
             .ok_or_else(|| syscall::Error::new(syscall::EIO))?;
         unsafe {
             ptr::copy_nonoverlapping(source as *const u8, buffer.as_mut_ptr(), buffer.len());
@@ -91,12 +105,18 @@ mod tests {
 
     #[test]
     fn rejects_reads_that_cross_the_ram_image_end() {
-        assert_eq!(read_range(31, 8192, 128 * 1024), Err(RamDiskError::ReadOutOfRange));
+        assert_eq!(
+            read_range(31, 8192, 128 * 1024),
+            Err(RamDiskError::ReadOutOfRange)
+        );
     }
 
     #[test]
     fn rejects_block_offset_overflow() {
-        assert_eq!(read_range(u64::MAX, 4096, u64::MAX), Err(RamDiskError::ReadOutOfRange));
+        assert_eq!(
+            read_range(u64::MAX, 4096, u64::MAX),
+            Err(RamDiskError::ReadOutOfRange)
+        );
     }
 
     #[test]
