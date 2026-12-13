@@ -19,6 +19,8 @@ No RedoxFS source change, crate-version bump, or replacement filesystem is requi
 
 This establishes a **single-core QEMU `virt` ARMv7-A milestone**, not a complete Redox OS boot. The test initfs is only an 8-byte magic fixture; the later bootstrap-executable assertion is outside the accepted kmain gate. First userspace execution remains open. Orange Pi One / Allwinner H3 hardware, board-specific peripherals, and SMP remain unvalidated.
 
+The paired kernel's generic-timer interrupt resolver was also updated to decode raw FDT properties, reject duplicate phandles and fail closed on unsupported interrupt formats. The kernel's broader IRQ-controller graph parser still has a separate panic-mode hardening task; this does not change the proven QEMU handoff boundary.
+
 The detailed staged descriptions below preserve the history and design rationale of the implementation. Where their old "still required", "pending", or "not yet" wording conflicts with this status snapshot, this verified status takes precedence. The next bootloader phase is to separate QEMU-specific assumptions from reusable ARMv7 logic and add a distinct H3/Orange Pi path without regressing the approved QEMU path.
 
 The current branch establishes the shared boot ABI and preflight validator,
