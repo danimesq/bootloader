@@ -156,7 +156,10 @@ jobs:
           grep -q '^CONFIG_CMD_MMC=y$' .config
           grep -q '^CONFIG_CMD_FAT=y$' .config
           grep -q '^CONFIG_CMD_ELF=y$' .config
-          grep -q '^CONFIG_CMD_ELF_FDT_SETUP=y
+          grep -q '^CONFIG_CMD_ELF_FDT_SETUP=y$' .config
+          grep -q '^CONFIG_CMD_FDT=y$' .config
+          grep -q '^CONFIG_OF_LIBFDT=y$' .config
+          grep -q '^CONFIG_CMD_CACHE=y$' .config
           grep -q '^CONFIG_SYS_ARM_MMU=y$' .config
           grep -q '^# CONFIG_SYS_DCACHE_OFF is not set$' .config
           grep -q '^CONFIG_BOOTDELAY=0$' .config
