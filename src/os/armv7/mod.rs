@@ -382,10 +382,9 @@ impl OsArmv7 {
         let h3_platform = ramdisk.is_some();
         unsafe {
             ACTIVE_H3_PLATFORM = h3_platform;
-            H3_RAMDISK_RANGE = ramdisk.map_or(
-                PhysicalRange { base: 0, size: 0 },
-                |disk| disk.physical_range(),
-            );
+            H3_RAMDISK_RANGE = ramdisk.map_or(PhysicalRange { base: 0, size: 0 }, |disk| {
+                disk.physical_range()
+            });
         }
 
         let qemu_fallback = !h3_platform && fdt_argument == 0;
@@ -456,34 +455,59 @@ impl OsArmv7 {
             );
         }
 
-        Ok(Self { virtio_mmio, ramdisk, fdt_base, fdt_size })
+        Ok(Self {
+            virtio_mmio,
+            ramdisk,
+            fdt_base,
+            fdt_size,
+        })
     }
 }
 
-pub(crate) enum RedoxFsArmv7Disk {
+enum RedoxFsArmv7Storage {
     Virtio(RedoxFsVirtioDisk<'static>),
     RamBacked(RamBackedDisk),
 }
 
+/// Public associated type for the `Os` trait. Its storage remains private so
+/// the implementation details of the H3 and QEMU disks do not leak.
+pub struct RedoxFsArmv7Disk {
+    storage: RedoxFsArmv7Storage,
+}
+
+impl RedoxFsArmv7Disk {
+    fn virtio(disk: RedoxFsVirtioDisk<'static>) -> Self {
+        Self {
+            storage: RedoxFsArmv7Storage::Virtio(disk),
+        }
+    }
+
+    fn ram_backed(disk: RamBackedDisk) -> Self {
+        Self {
+            storage: RedoxFsArmv7Storage::RamBacked(disk),
+        }
+    }
+}
+
 impl redoxfs::Disk for RedoxFsArmv7Disk {
     unsafe fn read_at(&mut self, block: u64, buffer: &mut [u8]) -> syscall::Result<usize> {
-        match self {
-            Self::Virtio(disk) => unsafe { disk.read_at(block, buffer) },
-            Self::RamBacked(disk) => unsafe { disk.read_at(block, buffer) },
+        match &mut self.storage {
+            RedoxFsArmv7Storage::Virtio(disk) => unsafe { disk.read_at(block, buffer) },
+            RedoxFsArmv7Storage::RamBacked(disk) => unsafe { disk.read_at(block, buffer) },
         }
     }
 
     unsafe fn write_at(&mut self, block: u64, buffer: &[u8]) -> syscall::Result<usize> {
-        match self {
-            Self::Virtio(disk) => unsafe { disk.write_at(block, buffer) },
-            Self::RamBacked(disk) => unsafe { disk.write_at(block, buffer) },
+        match &mut self.storage {
+            RedoxFsArmv7Storage::Virtio(disk) => unsafe { disk.write_at(block, buffer) },
+            RedoxFsArmv7Storage::RamBacked(disk) => unsafe { disk.write_at(block, buffer) },
         }
     }
 
     fn size(&mut self) -> syscall::Result<u64> {
-        match self {
-            Self::Virtio(disk) => disk.size(),
-            Self::RamBacked(disk) => disk.size(),
+        match &mut self.storage {
+            RedoxFsArmv7Storage::Virtio(disk) => disk.size(),
+            RedoxFsArmv7Storage::RamBacked(disk) => disk.size(),
         }
     }
 }
@@ -529,7 +553,7 @@ impl Os for OsArmv7 {
     ) -> syscall::Result<redoxfs::FileSystem<Self::D>> {
         let disk = if let Some(ramdisk) = self.ramdisk {
             println!("ARMV7: H3 RAM-BACKED REDOXFS ATTACH OK");
-            RedoxFsArmv7Disk::RamBacked(ramdisk)
+            RedoxFsArmv7Disk::ram_backed(ramdisk)
         } else {
             let range = self.virtio_mmio.ok_or_else(|| Error::new(EIO))?;
             let queue_pointer = unsafe { ptr::addr_of_mut!(VIRTIO_QUEUE) };
@@ -548,7 +572,7 @@ impl Os for OsArmv7 {
                 "ARMV7: FILESYSTEM VIRTIO ATTACH OK CAPACITY={}",
                 device.capacity_sectors()
             );
-            RedoxFsArmv7Disk::Virtio(RedoxFsVirtioDisk::new(device, identity_dma_buffer))
+            RedoxFsArmv7Disk::virtio(RedoxFsVirtioDisk::new(device, identity_dma_buffer))
         };
         println!("ARMV7: FILESYSTEM REDOXFS OPEN BEGIN");
         let result = redoxfs::FileSystem::open(disk, password_opt, Some(0), false);
