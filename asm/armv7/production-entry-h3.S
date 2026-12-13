@@ -18,18 +18,18 @@
 .macro H3_PUTC value
     ldr r6, =0x01C28014          @ UART0 LSR (register 5, stride 4).
     mov r7, #0x100000            @ Bound the wait if UART is unavailable.
-.Lh3_uart_wait\\@:
+.Lh3_uart_wait\@:
     ldr r8, [r6]
     tst r8, #0x20                @ THR empty?
-    bne .Lh3_uart_ready\\@
+    bne .Lh3_uart_ready\@
     subs r7, r7, #1
-    bne .Lh3_uart_wait\\@
-    b .Lh3_uart_done\\@
-.Lh3_uart_ready\\@:
+    bne .Lh3_uart_wait\@
+    b .Lh3_uart_done\@
+.Lh3_uart_ready\@:
     ldr r6, =0x01C28000          @ UART0 THR.
-    mov r7, #\\value
+    mov r7, #\value
     str r7, [r6]
-.Lh3_uart_done\\@:
+.Lh3_uart_done\@:
 .endm
 
 _start:
