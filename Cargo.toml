@@ -64,6 +64,8 @@ bootloader = [
 ]
 live = []
 serial_debug = []
+# Build the Allwinner H3/U-Boot bootelf entry instead of the QEMU-virt entry.
+armv7-h3 = []
 
 
 # The upstream syscall crate has no AArch32 module; this bootloader only needs its error API.
