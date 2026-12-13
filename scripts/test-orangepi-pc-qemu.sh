@@ -13,8 +13,8 @@ usage() {
 
 SD_IMAGE=$1
 QEMU_LOG=$2
-QEMU=\${QEMU:-qemu-system-arm}
-QEMU_TIMEOUT=\${QEMU_TIMEOUT:-90s}
+QEMU=${QEMU:-qemu-system-arm}
+QEMU_TIMEOUT=${QEMU_TIMEOUT:-90s}
 
 [[ -s "$SD_IMAGE" ]] || {
     echo "ERROR: SD image is missing or empty: $SD_IMAGE" >&2
@@ -54,7 +54,7 @@ required_markers=(
     "ORANGEPI_PC_REDOXFS_PARTITION_READ_OK"
 )
 
-for marker in "\${required_markers[@]}"; do
+for marker in "${required_markers[@]}"; do
     if ! grep -Fq "$marker" "$QEMU_LOG"; then
         echo "ERROR: Orange Pi PC QEMU test did not emit required marker: $marker" >&2
         exit 1
