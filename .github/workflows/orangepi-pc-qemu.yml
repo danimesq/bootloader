@@ -8,6 +8,13 @@ on:
       - "scripts/build-orangepi-pc-sd-image.sh"
       - "scripts/test-orangepi-pc-qemu.sh"
       - "scripts/validate-orangepi-pc-fdt.sh"
+      - "src/**"
+      - "asm/armv7/**"
+      - "linker/armv7a-allwinner-h3-production.ld"
+      - "mk/armv7a-none-eabi.mk"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "Makefile"
       - "tests/armv7-userspace-smoke.S"
       - "tests/armv7-userspace-smoke.ld"
       - "docs/ARMV7-ORANGEPI-PC-QEMU.md"
@@ -19,6 +26,13 @@ on:
       - "scripts/test-orangepi-pc-qemu.sh"
       - "scripts/validate-orangepi-pc-fdt.sh"
       - "scripts/dump-orangepi-pc-dtb.sh"
+      - "src/**"
+      - "asm/armv7/**"
+      - "linker/armv7a-allwinner-h3-production.ld"
+      - "mk/armv7a-none-eabi.mk"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "Makefile"
       - "tests/armv7-userspace-smoke.S"
       - "tests/armv7-userspace-smoke.ld"
       - "docs/ARMV7-ORANGEPI-PC-QEMU.md"
@@ -105,6 +119,12 @@ jobs:
             --emit link=build/armv7/kernel.elf
           test -s build/armv7/kernel.elf
 
+      - name: Build the H3-specific production loader
+        run: |
+          set -euo pipefail
+          make TARGET=armv7a-none-eabi production-loader-h3
+          test -s build/armv7-h3-production-loader.elf
+
       - name: Install RedoxFS 0.8 tooling matching the current boot path
         run: cargo install redoxfs --version 0.8.0 --locked --no-default-features --features std,log --bin redoxfs-ar
 
@@ -116,19 +136,23 @@ jobs:
           set -euo pipefail
           make orangepi_pc_defconfig
 
-          # Override only the CI U-Boot environment. The test command loads the
-          # real Redox kernel/initfs from FAT32 and reads the raw RedoxFS extent.
+          # Override only the CI U-Boot environment. It stages the complete raw
+          # RedoxFS partition in RAM, then executes the H3-specific ELF loader.
           ./scripts/config --enable USE_BOOTCOMMAND
           ./scripts/config --enable CMD_MMC
           ./scripts/config --enable CMD_FAT
+          ./scripts/config --enable CMD_ELF
+          ./scripts/config --enable CMD_ELF_FDT_SETUP
           ./scripts/config --set-val BOOTDELAY 0
           ./scripts/config --set-str BOOTCOMMAND \
-            'mmc dev 0; if fatload mmc 0:1 0x42000000 redox/kernel.elf; then if fatload mmc 0:1 0x43000000 redox/initfs.img; then echo ORANGEPI_PC_REDOX_KERNEL_LOADED; if mmc read 0x44000000 0x22000 0x100; then echo ORANGEPI_PC_REDOXFS_PARTITION_READ_OK; else echo ORANGEPI_PC_REDOXFS_PARTITION_READ_FAILED; fi; else echo ORANGEPI_PC_REDOX_INITFS_LOAD_FAILED; fi; else echo ORANGEPI_PC_REDOX_KERNEL_LOAD_FAILED; fi'
+            'mmc dev 0; if fatload mmc 0:1 0x42000000 redox/loader.elf; then if mmc read 0x44000000 0x22000 0x40000; then setenv redox_fdt_addr ${fdtcontroladdr}; echo ORANGEPI_PC_REDOXFS_RAM_LOAD_OK; bootelf -p -d ${redox_fdt_addr} 0x42000000 0x44000000 0x08000000 ${redox_fdt_addr}; else echo ORANGEPI_PC_REDOXFS_RAM_LOAD_FAILED; fi; else echo ORANGEPI_PC_H3_LOADER_LOAD_FAILED; fi'
           make olddefconfig
 
           grep -q '^CONFIG_USE_BOOTCOMMAND=y$' .config
           grep -q '^CONFIG_CMD_MMC=y$' .config
           grep -q '^CONFIG_CMD_FAT=y$' .config
+          grep -q '^CONFIG_CMD_ELF=y$' .config
+          grep -q '^CONFIG_CMD_ELF_FDT_SETUP=y$' .config
           grep -q '^CONFIG_BOOTDELAY=0$' .config
 
           make -j"$(nproc)"
@@ -164,11 +188,12 @@ jobs:
             build/orangepi-pc/initfs.img \
             "$(command -v redoxfs-ar)" \
             u-boot/u-boot-sunxi-with-spl.bin \
+            build/armv7-h3-production-loader.elf \
             build/orangepi-pc-redox-sd.img
 
       - name: Boot Allwinner BootROM and verify SD/MMC reads in QEMU
         env:
-          QEMU_TIMEOUT: 90s
+          QEMU_TIMEOUT: 180s
           QEMU_LOG: ${{ github.workspace }}/build/orangepi-pc-qemu.log
         run: |
           set -euo pipefail
@@ -184,6 +209,7 @@ jobs:
           path: |
             build/orangepi-pc-redox-sd.img
             build/orangepi-pc-qemu.log
+            build/armv7-h3-production-loader.elf
             build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dtb
             build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dts
           if-no-files-found: warn
