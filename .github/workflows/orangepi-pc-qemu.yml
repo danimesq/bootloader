@@ -143,20 +143,275 @@ jobs:
           ./scripts/config --enable CMD_FAT
           ./scripts/config --enable CMD_ELF
           ./scripts/config --enable CMD_ELF_FDT_SETUP
+          ./scripts/config --enable CMD_FDT
           ./scripts/config --enable CMD_CACHE
           ./scripts/config --enable SYS_ARM_MMU
           ./scripts/config --disable SYS_DCACHE_OFF
           ./scripts/config --set-val BOOTDELAY 0
           ./scripts/config --set-str BOOTCOMMAND \
-            'mmc dev 0; if fatload mmc 0:1 0x42000000 redox/loader.elf; then if mmc read 0x44000000 0x22000 0x40000; then setenv redox_fdt_addr ${fdtcontroladdr}; setenv autostart yes; echo ORANGEPI_PC_REDOXFS_RAM_LOAD_OK; dcache; icache; icache off; dcache off; dcache; icache; echo ORANGEPI_PC_BOOTELF_CALL; bootelf -p 0x42000000 0x44000000 0x08000000 ${redox_fdt_addr}; echo ORANGEPI_PC_BOOTELF_RETURNED; else echo ORANGEPI_PC_REDOXFS_RAM_LOAD_FAILED; fi; else echo ORANGEPI_PC_H3_LOADER_LOAD_FAILED; fi'
+            'mmc dev 0; if fatload mmc 0:1 0x42000000 redox/loader.elf; then if mmc read 0x44000000 0x22000 0x40000; then setenv redox_fdt_addr 0x41000000; if fdt move ${fdtcontroladdr} ${redox_fdt_addr} 0x00100000; then setenv autostart yes; echo ORANGEPI_PC_REDOXFS_RAM_LOAD_OK; echo ORANGEPI_PC_RUNTIME_FDT_COPY_OK; dcache; icache; icache off; dcache off; dcache; icache; echo ORANGEPI_PC_BOOTELF_CALL; bootelf -p -d ${redox_fdt_addr} 0x42000000 0x44000000 0x08000000 ${redox_fdt_addr}; echo ORANGEPI_PC_BOOTELF_RETURNED; else echo ORANGEPI_PC_RUNTIME_FDT_COPY_FAILED; fi; else echo ORANGEPI_PC_REDOXFS_RAM_LOAD_FAILED; fi; else echo ORANGEPI_PC_H3_LOADER_LOAD_FAILED; fi'
           make olddefconfig
 
           grep -q '^CONFIG_USE_BOOTCOMMAND=y$' .config
           grep -q '^CONFIG_CMD_MMC=y$' .config
           grep -q '^CONFIG_CMD_FAT=y$' .config
           grep -q '^CONFIG_CMD_ELF=y$' .config
-          grep -q '^CONFIG_CMD_ELF_FDT_SETUP=y$' .config
-          grep -q '^CONFIG_CMD_CACHE=y$' .config
+          grep -q '^CONFIG_CMD_ELF_FDT_SETUP=y
+          grep -q '^CONFIG_SYS_ARM_MMU=y$' .config
+          grep -q '^# CONFIG_SYS_DCACHE_OFF is not set$' .config
+          grep -q '^CONFIG_BOOTDELAY=0$' .config
+
+          make -j"$(nproc)"
+          test -s u-boot-sunxi-with-spl.bin
+
+          # orangepi-pc does not synthesize a guest DTB by itself. Capture the
+          # control FDT compiled into the exact U-Boot image used by this test.
+          mkdir -p ../build/orangepi-pc-dtb
+          test -s u-boot.dtb
+          cp u-boot.dtb ../build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dtb
+          dtc -I dtb -O dts \
+            -o ../build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dts \
+            u-boot.dtb
+          model="$(fdtget -t s u-boot.dtb / model)"
+          compatible="$(fdtget -t s u-boot.dtb / compatible)"
+          stdout_path="$(fdtget -t s u-boot.dtb /chosen stdout-path)"
+          printf 'Orange Pi PC DTB model: %s\\n' "$model"
+          printf 'Orange Pi PC DTB compatible: %s\\n' "$compatible"
+          printf 'Orange Pi PC DTB stdout-path: %s\\n' "$stdout_path"
+          grep -Fq 'Xunlong Orange Pi PC' <<< "$model"
+          grep -Fq 'xunlong,orangepi-pc' <<< "$compatible"
+          grep -Fq 'allwinner,sun8i-h3' <<< "$compatible"
+          grep -Fq 'serial0' <<< "$stdout_path"
+
+      - name: Validate H3 UART, GIC, timer and CCU FDT contract
+        run: bash scripts/validate-orangepi-pc-fdt.sh u-boot/u-boot.dtb
+
+      - name: Create Redox FAT32 plus RedoxFS SD image
+        run: |
+          set -euo pipefail
+          bash scripts/build-orangepi-pc-sd-image.sh \
+            kernel/build/armv7/kernel.elf \
+            build/orangepi-pc/initfs.img \
+            "$(command -v redoxfs-ar)" \
+            u-boot/u-boot-sunxi-with-spl.bin \
+            build/armv7-h3-production-loader.elf \
+            build/orangepi-pc-redox-sd.img
+
+      - name: Boot Allwinner BootROM and verify SD/MMC reads in QEMU
+        env:
+          QEMU_TIMEOUT: 180s
+          QEMU_LOG: ${{ github.workspace }}/build/orangepi-pc-qemu.log
+        run: |
+          set -euo pipefail
+          bash scripts/test-orangepi-pc-qemu.sh \
+            build/orangepi-pc-redox-sd.img \
+            "$QEMU_LOG"
+
+      - name: Preserve Orange Pi PC SD image and serial evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: orangepi-pc-redox-sd-qemu
+          path: |
+            build/orangepi-pc-redox-sd.img
+            build/orangepi-pc-qemu.log
+            build/armv7-h3-production-loader.elf
+            build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dtb
+            build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dts
+          if-no-files-found: warn
+ .config
+          grep -q '^CONFIG_CMD_FDT=y
+          grep -q '^CONFIG_SYS_ARM_MMU=y$' .config
+          grep -q '^# CONFIG_SYS_DCACHE_OFF is not set$' .config
+          grep -q '^CONFIG_BOOTDELAY=0$' .config
+
+          make -j"$(nproc)"
+          test -s u-boot-sunxi-with-spl.bin
+
+          # orangepi-pc does not synthesize a guest DTB by itself. Capture the
+          # control FDT compiled into the exact U-Boot image used by this test.
+          mkdir -p ../build/orangepi-pc-dtb
+          test -s u-boot.dtb
+          cp u-boot.dtb ../build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dtb
+          dtc -I dtb -O dts \
+            -o ../build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dts \
+            u-boot.dtb
+          model="$(fdtget -t s u-boot.dtb / model)"
+          compatible="$(fdtget -t s u-boot.dtb / compatible)"
+          stdout_path="$(fdtget -t s u-boot.dtb /chosen stdout-path)"
+          printf 'Orange Pi PC DTB model: %s\\n' "$model"
+          printf 'Orange Pi PC DTB compatible: %s\\n' "$compatible"
+          printf 'Orange Pi PC DTB stdout-path: %s\\n' "$stdout_path"
+          grep -Fq 'Xunlong Orange Pi PC' <<< "$model"
+          grep -Fq 'xunlong,orangepi-pc' <<< "$compatible"
+          grep -Fq 'allwinner,sun8i-h3' <<< "$compatible"
+          grep -Fq 'serial0' <<< "$stdout_path"
+
+      - name: Validate H3 UART, GIC, timer and CCU FDT contract
+        run: bash scripts/validate-orangepi-pc-fdt.sh u-boot/u-boot.dtb
+
+      - name: Create Redox FAT32 plus RedoxFS SD image
+        run: |
+          set -euo pipefail
+          bash scripts/build-orangepi-pc-sd-image.sh \
+            kernel/build/armv7/kernel.elf \
+            build/orangepi-pc/initfs.img \
+            "$(command -v redoxfs-ar)" \
+            u-boot/u-boot-sunxi-with-spl.bin \
+            build/armv7-h3-production-loader.elf \
+            build/orangepi-pc-redox-sd.img
+
+      - name: Boot Allwinner BootROM and verify SD/MMC reads in QEMU
+        env:
+          QEMU_TIMEOUT: 180s
+          QEMU_LOG: ${{ github.workspace }}/build/orangepi-pc-qemu.log
+        run: |
+          set -euo pipefail
+          bash scripts/test-orangepi-pc-qemu.sh \
+            build/orangepi-pc-redox-sd.img \
+            "$QEMU_LOG"
+
+      - name: Preserve Orange Pi PC SD image and serial evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: orangepi-pc-redox-sd-qemu
+          path: |
+            build/orangepi-pc-redox-sd.img
+            build/orangepi-pc-qemu.log
+            build/armv7-h3-production-loader.elf
+            build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dtb
+            build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dts
+          if-no-files-found: warn
+ .config
+          grep -q '^CONFIG_OF_LIBFDT=y
+          grep -q '^CONFIG_SYS_ARM_MMU=y$' .config
+          grep -q '^# CONFIG_SYS_DCACHE_OFF is not set$' .config
+          grep -q '^CONFIG_BOOTDELAY=0$' .config
+
+          make -j"$(nproc)"
+          test -s u-boot-sunxi-with-spl.bin
+
+          # orangepi-pc does not synthesize a guest DTB by itself. Capture the
+          # control FDT compiled into the exact U-Boot image used by this test.
+          mkdir -p ../build/orangepi-pc-dtb
+          test -s u-boot.dtb
+          cp u-boot.dtb ../build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dtb
+          dtc -I dtb -O dts \
+            -o ../build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dts \
+            u-boot.dtb
+          model="$(fdtget -t s u-boot.dtb / model)"
+          compatible="$(fdtget -t s u-boot.dtb / compatible)"
+          stdout_path="$(fdtget -t s u-boot.dtb /chosen stdout-path)"
+          printf 'Orange Pi PC DTB model: %s\\n' "$model"
+          printf 'Orange Pi PC DTB compatible: %s\\n' "$compatible"
+          printf 'Orange Pi PC DTB stdout-path: %s\\n' "$stdout_path"
+          grep -Fq 'Xunlong Orange Pi PC' <<< "$model"
+          grep -Fq 'xunlong,orangepi-pc' <<< "$compatible"
+          grep -Fq 'allwinner,sun8i-h3' <<< "$compatible"
+          grep -Fq 'serial0' <<< "$stdout_path"
+
+      - name: Validate H3 UART, GIC, timer and CCU FDT contract
+        run: bash scripts/validate-orangepi-pc-fdt.sh u-boot/u-boot.dtb
+
+      - name: Create Redox FAT32 plus RedoxFS SD image
+        run: |
+          set -euo pipefail
+          bash scripts/build-orangepi-pc-sd-image.sh \
+            kernel/build/armv7/kernel.elf \
+            build/orangepi-pc/initfs.img \
+            "$(command -v redoxfs-ar)" \
+            u-boot/u-boot-sunxi-with-spl.bin \
+            build/armv7-h3-production-loader.elf \
+            build/orangepi-pc-redox-sd.img
+
+      - name: Boot Allwinner BootROM and verify SD/MMC reads in QEMU
+        env:
+          QEMU_TIMEOUT: 180s
+          QEMU_LOG: ${{ github.workspace }}/build/orangepi-pc-qemu.log
+        run: |
+          set -euo pipefail
+          bash scripts/test-orangepi-pc-qemu.sh \
+            build/orangepi-pc-redox-sd.img \
+            "$QEMU_LOG"
+
+      - name: Preserve Orange Pi PC SD image and serial evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: orangepi-pc-redox-sd-qemu
+          path: |
+            build/orangepi-pc-redox-sd.img
+            build/orangepi-pc-qemu.log
+            build/armv7-h3-production-loader.elf
+            build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dtb
+            build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dts
+          if-no-files-found: warn
+ .config
+          grep -q '^CONFIG_CMD_CACHE=y
+          grep -q '^CONFIG_SYS_ARM_MMU=y$' .config
+          grep -q '^# CONFIG_SYS_DCACHE_OFF is not set$' .config
+          grep -q '^CONFIG_BOOTDELAY=0$' .config
+
+          make -j"$(nproc)"
+          test -s u-boot-sunxi-with-spl.bin
+
+          # orangepi-pc does not synthesize a guest DTB by itself. Capture the
+          # control FDT compiled into the exact U-Boot image used by this test.
+          mkdir -p ../build/orangepi-pc-dtb
+          test -s u-boot.dtb
+          cp u-boot.dtb ../build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dtb
+          dtc -I dtb -O dts \
+            -o ../build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dts \
+            u-boot.dtb
+          model="$(fdtget -t s u-boot.dtb / model)"
+          compatible="$(fdtget -t s u-boot.dtb / compatible)"
+          stdout_path="$(fdtget -t s u-boot.dtb /chosen stdout-path)"
+          printf 'Orange Pi PC DTB model: %s\\n' "$model"
+          printf 'Orange Pi PC DTB compatible: %s\\n' "$compatible"
+          printf 'Orange Pi PC DTB stdout-path: %s\\n' "$stdout_path"
+          grep -Fq 'Xunlong Orange Pi PC' <<< "$model"
+          grep -Fq 'xunlong,orangepi-pc' <<< "$compatible"
+          grep -Fq 'allwinner,sun8i-h3' <<< "$compatible"
+          grep -Fq 'serial0' <<< "$stdout_path"
+
+      - name: Validate H3 UART, GIC, timer and CCU FDT contract
+        run: bash scripts/validate-orangepi-pc-fdt.sh u-boot/u-boot.dtb
+
+      - name: Create Redox FAT32 plus RedoxFS SD image
+        run: |
+          set -euo pipefail
+          bash scripts/build-orangepi-pc-sd-image.sh \
+            kernel/build/armv7/kernel.elf \
+            build/orangepi-pc/initfs.img \
+            "$(command -v redoxfs-ar)" \
+            u-boot/u-boot-sunxi-with-spl.bin \
+            build/armv7-h3-production-loader.elf \
+            build/orangepi-pc-redox-sd.img
+
+      - name: Boot Allwinner BootROM and verify SD/MMC reads in QEMU
+        env:
+          QEMU_TIMEOUT: 180s
+          QEMU_LOG: ${{ github.workspace }}/build/orangepi-pc-qemu.log
+        run: |
+          set -euo pipefail
+          bash scripts/test-orangepi-pc-qemu.sh \
+            build/orangepi-pc-redox-sd.img \
+            "$QEMU_LOG"
+
+      - name: Preserve Orange Pi PC SD image and serial evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: orangepi-pc-redox-sd-qemu
+          path: |
+            build/orangepi-pc-redox-sd.img
+            build/orangepi-pc-qemu.log
+            build/armv7-h3-production-loader.elf
+            build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dtb
+            build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dts
+          if-no-files-found: warn
+ .config
           grep -q '^CONFIG_SYS_ARM_MMU=y$' .config
           grep -q '^# CONFIG_SYS_DCACHE_OFF is not set$' .config
           grep -q '^CONFIG_BOOTDELAY=0$' .config
