@@ -149,10 +149,7 @@ fn parse_h3_hex_argument(
 /// argv[2] = U-Boot control FDT physical address.
 #[cfg(all(target_arch = "arm", feature = "armv7-h3"))]
 #[unsafe(no_mangle)]
-pub extern "C" fn armv7_h3_production_rust_entry(
-    argc: i32,
-    argv: *const *const u8,
-) -> ! {
+pub extern "C" fn armv7_h3_production_rust_entry(argc: i32, argv: *const *const u8) -> ! {
     check_armv7_boot_stack_guard("h3-rust-entry");
     let parsed = (|| {
         let disk_base = parse_h3_hex_argument(argc, argv, 0)?;
