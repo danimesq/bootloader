@@ -6,8 +6,6 @@
 
 use core::ptr;
 
-const PHYSICAL_ADDRESS_LIMIT: u64 = 1u64 << 40;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RamDiskError {
     ReadOutOfRange,
@@ -47,7 +45,7 @@ impl RamBackedDisk {
             || base > usize::MAX as u64
             || size > usize::MAX as u64
         {
-            return Err("RAM-backed RedoxFS range is outside the LPAE physical envelope");
+            return Err("RAM-backed RedoxFS range is outside the AArch32 address space");
         }
         Ok(Self { base: base as usize, size })
     }
@@ -99,5 +97,17 @@ mod tests {
     #[test]
     fn rejects_block_offset_overflow() {
         assert_eq!(read_range(u64::MAX, 4096, u64::MAX), Err(RamDiskError::ReadOutOfRange));
+    }
+
+    #[test]
+    fn rejects_a_ram_image_that_crosses_the_aarch32_address_limit() {
+        assert!(RamBackedDisk::new(0xFFF0_0000, 0x0020_0000).is_err());
+    }
+
+    #[test]
+    fn accepts_the_expected_orangepi_pc_ram_image_range() {
+        let disk = RamBackedDisk::new(0x4400_0000, 0x0800_0000).unwrap();
+        assert_eq!(disk.physical_range().base, 0x4400_0000);
+        assert_eq!(disk.physical_range().size, 0x0800_0000);
     }
 }
