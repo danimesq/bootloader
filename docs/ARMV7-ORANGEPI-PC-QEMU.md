@@ -204,3 +204,30 @@ Until these gates pass, H3 GICv2, architected-timer and UART code in the
 kernel are implementation candidates, not end-to-end H3 validation.
 The Orange Pi One physical board remains out of scope for debugging this
 milestone.
+
+## 🌈 H3 production-loader handoff
+
+The H3 production-loader target is separate from the QEMU-virt loader:
+`make TARGET=armv7a-none-eabi production-loader-h3` builds
+`build/armv7-h3-production-loader.elf` with an H3-specific linker script and
+entry shim. U-Boot's `bootelf -p` invokes the ELF entry using the documented
+AArch32 `argc/argv` convention; the loader accepts three hexadecimal arguments:
+the RAM-backed raw RedoxFS base, its byte length, and the U-Boot control-FDT
+physical address.
+
+The CI boot command reads the complete 128 MiB raw RedoxFS partition from LBA
+139264 into RAM at `0x44000000`, loads `/redox/loader.elf` from FAT32, then
+uses `bootelf -p -d` to load the H3 ELF segments and prepare the FDT. The
+loader opens RedoxFS through a read-only RAM-backed `redoxfs::Disk`; it does
+not use the QEMU-virt VirtIO transport on H3.
+
+The H3 console uses DesignWare UART0 at `0x01c28000`, with the DTB's
+32-bit register width and shift of 2. It deliberately preserves the clock,
+pinmux, divisor and line configuration established by U-Boot instead of
+reinitializing the UART with the QEMU PL011 settings.
+
+The new CI gate requires the complete RedoxFS RAM load, H3 loader entry,
+RAM-backed filesystem attachment, final handoff and the real kernel marker
+`ARMV7: KMAIN ENTERED`. Until that workflow passes, this is an implementation
+and test contract, not a verified H3 production boot. The RAM image is reserved
+from both the bootloader heap and the final kernel `KernelArgs.areas` map.
