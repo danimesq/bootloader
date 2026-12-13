@@ -250,6 +250,39 @@ fn choose_heap(
         armv7_memory::build_from_fdt(fdt_bytes, fdt_base, &reservations[..reservation_count], map)
             .map_err(|_| "could not build the initial FDT memory map")?;
 
+    // A reservation is clipped to declared RAM by the map builder. Require
+    // the complete RAM-backed disk to appear as Reserved, otherwise a bad
+    // U-Boot address could point outside RAM while still passing range checks.
+    if let Some(ramdisk) = ramdisk {
+        let disk_end = ramdisk
+            .base
+            .checked_add(ramdisk.size)
+            .ok_or("RAM-backed RedoxFS range overflow")?;
+        let mut covered_until = ramdisk.base;
+        for entry in &map[..summary.entries] {
+            if entry.kind != MemoryKind::Reserved {
+                continue;
+            }
+            let entry_end = entry
+                .base
+                .checked_add(entry.size)
+                .ok_or("reserved RAM range overflow")?;
+            if entry_end <= covered_until {
+                continue;
+            }
+            if entry.base > covered_until {
+                break;
+            }
+            covered_until = entry_end.min(disk_end);
+            if covered_until == disk_end {
+                break;
+            }
+        }
+        if covered_until != disk_end {
+            return Err("RAM-backed RedoxFS image is not fully contained in FDT-declared RAM");
+        }
+    }
+
     let mut largest = None;
     for entry in &map[..summary.entries] {
         if entry.kind != MemoryKind::Free {
@@ -281,6 +314,12 @@ fn choose_heap(
     }
 
     initialize_heap(free.base as usize, heap_size as usize)
+}
+
+fn physical_ranges_overlap(a: PhysicalRange, b: PhysicalRange) -> bool {
+    let a_end = a.base.saturating_add(a.size);
+    let b_end = b.base.saturating_add(b.size);
+    a.base < b_end && b.base < a_end
 }
 
 fn cpu_has_lpae() -> bool {
@@ -366,6 +405,14 @@ impl OsArmv7 {
         let image = image_range()?;
         let source_fdt = fdt_source_region();
         let ramdisk_range = ramdisk.map(|disk| disk.physical_range());
+        if let Some(disk_range) = ramdisk_range {
+            if physical_ranges_overlap(disk_range, image) {
+                return Err("RAM-backed RedoxFS image overlaps the H3 loader image");
+            }
+            if physical_ranges_overlap(disk_range, source_fdt) {
+                return Err("RAM-backed RedoxFS image overlaps the source FDT");
+            }
+        }
         let fdt_bytes = unsafe { core::slice::from_raw_parts(fdt_base as *const u8, fdt_size) };
         choose_heap(
             fdt_bytes,
