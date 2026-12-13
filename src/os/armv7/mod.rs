@@ -413,7 +413,7 @@ impl OsArmv7 {
     }
 }
 
-enum RedoxFsArmv7Disk {
+pub(crate) enum RedoxFsArmv7Disk {
     Virtio(RedoxFsVirtioDisk<'static>),
     RamBacked(RamBackedDisk),
 }
