@@ -7,6 +7,7 @@ on:
       - ".github/workflows/orangepi-pc-qemu.yml"
       - "scripts/build-orangepi-pc-sd-image.sh"
       - "scripts/test-orangepi-pc-qemu.sh"
+      - "scripts/validate-orangepi-pc-fdt.sh"
       - "tests/armv7-userspace-smoke.S"
       - "tests/armv7-userspace-smoke.ld"
       - "docs/ARMV7-ORANGEPI-PC-QEMU.md"
@@ -150,6 +151,9 @@ jobs:
           grep -Fq 'xunlong,orangepi-pc' <<< "$compatible"
           grep -Fq 'allwinner,sun8i-h3' <<< "$compatible"
           grep -Fq 'serial0' <<< "$stdout_path"
+
+      - name: Validate H3 UART, GIC, timer and CCU FDT contract
+        run: bash scripts/validate-orangepi-pc-fdt.sh u-boot/u-boot.dtb
 
       - name: Create Redox FAT32 plus RedoxFS SD image
         run: |
