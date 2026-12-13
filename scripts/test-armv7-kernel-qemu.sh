@@ -47,7 +47,7 @@ redoxfs-ar "$disk" "$root"
 # The production driver negotiates VirtIO-MMIO v2 / VERSION_1. QEMU's
 # virtio-mmio transport defaults to legacy mode unless explicitly disabled.
 status=0
-timeout "$QEMU_TIMEOUT" "$QEMU" \
+timeout --kill-after=5s "$QEMU_TIMEOUT" "$QEMU" \
     -d int -D "$QEMU_TRACE_LOG" \
     -machine virt,secure=off,virtualization=off,highmem=off \
     -global virtio-mmio.force-legacy=false \
