@@ -70,15 +70,21 @@ BOOTLOADER_ELF=/path/to/armv7-production-loader.elf \
 bash scripts/test-armv7-kernel-qemu.sh
 ~~~
 
-The integration test requires the real kernel marker
-`ARMV7: KMAIN ENTERED` and the post-TTBR marker
-`ARMV7: PAGE TABLE ACTIVE`. The standalone marker
-`ARMV7: ENTRY SHIM ENTERED` remains a separate smoke result and cannot
-satisfy the full-kernel gate.
+The integration test requires the real kernel markers
+`ARMV7: KMAIN ENTERED` and `ARMV7: PAGE TABLE ACTIVE`, then requires the
+test ELF to enter User mode and complete a real SVC SYS_WRITE through the
+kernel debug capability:
 
-The initial acceptance boundary is single-core QEMU `virt` reaching
-`startup::kmain`. First userspace execution, SMP, H3 and physical-board
-support remain later milestones.
+`ARMV7: USERSPACE ENTRY SVC WRITE PASSED`
+
+The standalone marker `ARMV7: ENTRY SHIM ENTERED` remains a separate smoke
+result and cannot satisfy either full-kernel or first-syscall gates.
+
+The verified acceptance boundary is single-core QEMU `virt`, including the
+first userspace instruction stream and one successful syscall. This does not
+claim a complete Redox userspace, SMP, Allwinner H3 support, or physical-board
+operation. Orange Pi PC QEMU is tracked separately in
+[ARMV7-ORANGEPI-PC-QEMU.md](ARMV7-ORANGEPI-PC-QEMU.md).
 
 
 ## RedoxFS version policy
@@ -90,6 +96,6 @@ The RedoxFS 0.9.1 asynchronous API migration is deferred until Redox is already 
 
 ## QEMU acceptance result
 
-On 2026-12-13, [bootloader CI run 49061162966, attempt 6](https://github.com/danimesq/bootloader/actions/runs/49061162966) completed all seven jobs successfully. The production ARMv7 loader, RedoxFS 0.8 image and real kernel reached ARMV7: KMAIN ENTERED after the complete TTBR0/TLBIALL sequence, then progressed through device initialization and into the scheduler.
+On 2026-12-13, [bootloader CI run 49122407406, attempt 3](https://github.com/danimesq/bootloader/actions/runs/49122407406) completed successfully. The production ARMv7 loader, RedoxFS 0.8 image, real kernel and official initfs builder passed the integrated QEMU `virt` test. The trace shows the test ELF entering User mode and completing the required SVC SYS_WRITE. The serial log contains `ARMV7: USERSPACE ENTRY SVC WRITE PASSED`.
 
-The CI image uses a deliberately minimal 8-byte RedoxFtw initfs. It validates the early kernel handoff but contains no valid bootstrap executable, so a later bootstrap_entry != 0 assertion is outside this test's acceptance boundary. This is not a first-userspace test and does not establish Orange Pi hardware support.
+The paired kernel's ARMv7 build/ELF check and toolchain audit also passed on kernel commit `53a38f2948e8b1d833a2e00e3909a196a3e563fa`. This is a first-userspace-syscall milestone, not a complete Redox userspace or H3/Orange Pi board-support claim.
