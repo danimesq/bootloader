@@ -457,7 +457,11 @@ impl Os for OsArmv7 {
     type V = core::iter::Empty<OsVideoMode>;
 
     fn name(&self) -> &str {
-        if is_h3_platform() { "armv7/Allwinner H3" } else { "armv7/QEMU virt" }
+        if is_h3_platform() {
+            "armv7/Allwinner H3"
+        } else {
+            "armv7/QEMU virt"
+        }
     }
 
     fn alloc_zeroed_page_aligned(&self, size: usize) -> *mut u8 {
@@ -557,7 +561,9 @@ pub(crate) fn is_h3_platform() -> bool {
 }
 
 pub(crate) fn set_h3_platform() {
-    unsafe { ACTIVE_H3_PLATFORM = true; }
+    unsafe {
+        ACTIVE_H3_PLATFORM = true;
+    }
 }
 
 pub(crate) fn ramdisk_region() -> Option<PhysicalRange> {
@@ -567,14 +573,24 @@ pub(crate) fn ramdisk_region() -> Option<PhysicalRange> {
 
 pub(crate) fn uart_region() -> PhysicalRange {
     if is_h3_platform() {
-        PhysicalRange { base: 0x01C2_8000, size: 0x1000 }
+        PhysicalRange {
+            base: 0x01C2_8000,
+            size: 0x1000,
+        }
     } else {
-        PhysicalRange { base: 0x0900_0000, size: 0x1000 }
+        PhysicalRange {
+            base: 0x0900_0000,
+            size: 0x1000,
+        }
     }
 }
 
 pub(crate) fn console_initialize() {
-    if is_h3_platform() { serial_h3::initialize(); } else { serial::initialize(); }
+    if is_h3_platform() {
+        serial_h3::initialize();
+    } else {
+        serial::initialize();
+    }
 }
 
 pub(crate) fn console_write_fmt(arguments: core::fmt::Arguments<'_>) {
@@ -586,14 +602,20 @@ pub(crate) fn console_write_fmt(arguments: core::fmt::Arguments<'_>) {
 }
 
 fn console_read_byte() -> u8 {
-    if is_h3_platform() { serial_h3::read_byte() } else { serial::read_byte() }
+    if is_h3_platform() {
+        serial_h3::read_byte()
+    } else {
+        serial::read_byte()
+    }
 }
 
 pub(crate) fn boot(fdt_argument: u32) -> ! {
     if require_disabled_mmu_and_caches().is_err() {
         halt();
     }
-    unsafe { ACTIVE_H3_PLATFORM = false; }
+    unsafe {
+        ACTIVE_H3_PLATFORM = false;
+    }
     console_initialize();
     println!("ARMV7: PRODUCTION LOADER ENTRY");
     LOGGER.init();
@@ -612,7 +634,9 @@ pub(crate) fn boot_h3(fdt_argument: u32, ramdisk_base: u64, ramdisk_size: u64) -
     if require_disabled_mmu_and_caches().is_err() {
         halt();
     }
-    unsafe { ACTIVE_H3_PLATFORM = true; }
+    unsafe {
+        ACTIVE_H3_PLATFORM = true;
+    }
     console_initialize();
     println!("ARMV7: H3 PRODUCTION LOADER ENTRY");
     LOGGER.init();
