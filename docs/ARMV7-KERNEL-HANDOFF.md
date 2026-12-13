@@ -123,3 +123,12 @@ The bootloader CI has two separate QEMU checks:
 
 This is a single-core QEMU-virt milestone. It does not claim first userspace
 execution, SMP startup, H3 hardware support or Orange Pi One support.
+
+
+## RedoxFS dependency policy for the ARMv7 bring-up
+
+The current ARMv7 production-loader milestone intentionally remains on RedoxFS **0.8**. This version already builds for ARMv7 without modifications to the RedoxFS repository, and its synchronous disk contract is the one implemented by the current bootloader adapter.
+
+Do not upgrade the bootloader dependency, lockfile or CI tooling to RedoxFS 0.9.1 as part of the QEMU handoff or initial Orange Pi bring-up. The asynchronous 0.9.1 API integration is explicitly deferred until Redox is already booting and operating on the physical Orange Pi One (Allwinner H3).
+
+After that hardware milestone, plan the 0.9.1 migration as a separate, reviewable change covering every affected bootloader and userspace consumer. This deferral is intentional sequencing, not a claim that RedoxFS 0.8 is the final long-term baseline. No RedoxFS source change or version bump is required for the current ARMv7 work.
