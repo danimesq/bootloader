@@ -51,6 +51,7 @@ fi
 required_markers=(
     "U-Boot 2026.10"
     "ORANGEPI_PC_REDOXFS_RAM_LOAD_OK"
+    "ORANGEPI_PC_RUNTIME_FDT_COPY_OK"
     "Data (writethrough) Cache is ON"
     "Data (writethrough) Cache is OFF"
     "Instruction Cache is OFF"
@@ -71,6 +72,7 @@ done
 
 if grep -Fq "ORANGEPI_PC_H3_LOADER_LOAD_FAILED" "$QEMU_LOG" \
     || grep -Fq "ORANGEPI_PC_REDOXFS_RAM_LOAD_FAILED" "$QEMU_LOG" \
+    || grep -Fq "ORANGEPI_PC_RUNTIME_FDT_COPY_FAILED" "$QEMU_LOG" \
     || grep -Fq "ARMV7: H3 BOOT SETUP FAILED" "$QEMU_LOG" \
     || grep -Fq "ARMV7: H3 BOOT ARGUMENT ERROR" "$QEMU_LOG"; then
     echo "ERROR: the H3 production-loader boot chain failed" >&2
