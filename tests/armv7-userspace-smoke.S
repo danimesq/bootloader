@@ -31,7 +31,7 @@ _start:
 
     mov r0, #1
     adr r1, message
-    ldr r2, =message_end - message
+    mov r2, #41                  /* message length */
     ldr r7, =0x21000004         /* SYS_WRITE */
     svc #0
 
