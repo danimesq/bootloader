@@ -43,8 +43,9 @@ impl RamBackedDisk {
             return Err("RAM-backed RedoxFS size is not page-aligned");
         }
         if base == 0
-            || base.checked_add(size).filter(|end| *end <= PHYSICAL_ADDRESS_LIMIT).is_none()
+            || base.checked_add(size).filter(|end| *end <= (u32::MAX as u64) + 1).is_none()
             || base > usize::MAX as u64
+            || size > usize::MAX as u64
         {
             return Err("RAM-backed RedoxFS range is outside the LPAE physical envelope");
         }
