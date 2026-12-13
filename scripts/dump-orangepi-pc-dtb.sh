@@ -14,11 +14,12 @@ usage() {
 OUTPUT_DIR=$1
 QEMU=${QEMU:-qemu-system-arm}
 DTC=${DTC:-dtc}
+TIMEOUT=${TIMEOUT:-timeout}
 DTB="$OUTPUT_DIR/orangepi-pc-qemu.dtb"
 DTS="$OUTPUT_DIR/orangepi-pc-qemu.dts"
 LOG="$OUTPUT_DIR/orangepi-pc-dumpdtb.log"
 
-for tool in "$QEMU" "$DTC"; do
+for tool in "$QEMU" "$DTC" "$TIMEOUT"; do
     command -v "$tool" >/dev/null || {
         echo "ERROR: required tool not found: $tool" >&2
         exit 1
@@ -29,14 +30,23 @@ mkdir -p "$OUTPUT_DIR"
 rm -f "$DTB" "$DTS" "$LOG"
 
 echo "INFO: asking $QEMU to export the orangepi-pc machine DTB"
-"$QEMU" \
+status=0
+"$TIMEOUT" --kill-after=5s 30s "$QEMU" \
     -machine "orangepi-pc,dumpdtb=$DTB" \
     -m 1G \
     -display none \
     -monitor none \
     -serial none \
     -S \
-    >"$LOG" 2>&1
+    >"$LOG" 2>&1 || status=$?
+
+# QEMU's machine dumpdtb path should exit 0 after writing the blob. A timeout
+# is not silently accepted: it would mean the CI did not prove clean capture.
+if [[ "$status" -ne 0 ]]; then
+    echo "ERROR: QEMU DTB export exited with status $status" >&2
+    cat "$LOG" >&2
+    exit "$status"
+fi
 
 [[ -s "$DTB" ]] || {
     echo "ERROR: QEMU did not create a non-empty DTB: $DTB" >&2
@@ -56,6 +66,6 @@ echo "INFO: captured QEMU Orange Pi PC / H3 device tree"
 echo "INFO: DTB bytes: $(wc -c < "$DTB")"
 echo "INFO: DTS bytes: $(wc -c < "$DTS")"
 echo "INFO: model/compatible and node inventory:"
-grep -E '^[[:space:]]*(model|compatible|memory@[[:xdigit:]]+|uart@[[:xdigit:]]+|serial@[[:xdigit:]]+|interrupt-controller@[[:xdigit:]]+|mmc@[[:xdigit:]]+|ethernet@[[:xdigit:]]+|clock@[[:xdigit:]]+|pinctrl@[[:xdigit:]]+|usb@[[:xdigit:]]+|timer@[[:xdigit:]]+)[[:space:]:@]' "$DTS" | head -n 160 || true
+grep -E 'model =|compatible =|memory|uart|serial|interrupt-controller|mmc|ethernet|clock|pinctrl|usb|timer' "$DTS" | head -n 200 || true
 
 echo "PASS: QEMU-generated H3 DTB captured and parsed."
