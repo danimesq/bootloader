@@ -111,7 +111,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: danimesq/kernel
-          ref: armv7-m3-qemu-h3-kernel-boot
+          # Pin the paired kernel revision for reproducible ABI/QEMU evidence.
+          ref: 3311a261e6834c861aa44b6747856ad5388122f1
           path: kernel
       - name: Install pinned Rust components
         run: rustup component add rust-src --toolchain nightly-2026-05-24
