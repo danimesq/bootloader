@@ -14,7 +14,7 @@ The original CI milestone was the BootROM/SPL/U-Boot/SD transport path. The curr
 4. The H3 loader consumes that same post-fixup FDT plus the RAM-backed RedoxFS descriptor, opens RedoxFS 0.8, and loads the real kernel and initfs.
 5. The loader builds the ARMv7 handoff and CI requires the real kernel marker `ARMV7: KMAIN ENTERED`.
 
-The H3 end-to-end gate is **not yet passing**. The known-good QEMU-virt production path remains a separate control; the H3 adapter does not reuse its PL011/VirtIO devices.
+The H3 end-to-end kernel-entry gate **passed on 2026-12-14** in [GitHub Actions run 49189438262](https://github.com/danimesq/bootloader/actions/runs/49189438262). The QEMU-virt production path remains a separate control; H3 does not reuse its PL011/VirtIO devices.
 
 ## 🌈 QEMU machine coverage
 
@@ -94,7 +94,7 @@ The artifact contains the 256 MiB SD image and the QEMU serial log:
 
 QEMU/U-Boot also prints non-fatal board-model warnings about setting the CPU core voltage/frequency, the HDMI PHY timing out, and the optional `uboot.env` file being absent. U-Boot continues and completes every required SD read.
 
-**Evidence boundary:** this proves the emulated H3 BootROM/SPL/U-Boot and SD/MMC media path. U-Boot, not the Redox kernel, performed the MMC operations. It does not yet prove a native Redox sunxi-mmc driver, H3 kernel handoff, or Orange Pi One hardware support.
+**Evidence boundary for this 2026-12-13 run:** this artifact proves the emulated H3 BootROM/SPL/U-Boot and SD/MMC media path, with U-Boot performing the MMC operations. The separate 2026-12-14 run below proves the H3 loader handoff and real kernel entry. Neither run proves native Redox MMC access or physical Orange Pi One support.
 
 ## 🌈 Current platform gaps
 
@@ -120,11 +120,11 @@ QEMU support for a device is only an emulation capability. It does not imply tha
 No Orange Pi One hardware success is claimed by this QEMU gate. The Orange Pi One and Orange Pi PC share the Allwinner H3 family, but board-specific RAM size, device tree, pinmux, regulators, Ethernet PHY and exposed connectors must still be checked before using a physical SD card. The approved QEMU virt gate is retained as an independent control case.
 
 
-## 🌈 H3 kernel handoff: implementation gate
+## 🌈 H3 kernel handoff: verified implementation contract
 
-The SD boot test above is not a kernel handoff test. Do not add a
-`KMAIN ENTERED` expectation to `test-orangepi-pc-qemu.sh` until the
-production loader is actually entered and the kernel consumes its ABI.
+The production-loader handoff is now exercised end to end by [run 49189438262](https://github.com/danimesq/bootloader/actions/runs/49189438262). The acceptance script requires `ARMV7: H3 PRODUCTION LOADER ENTRY`, `ARMV7: H3 RAM-BACKED REDOXFS ATTACH OK`, `ARMV7: HANDOFF READY`, and the real kernel marker `ARMV7: KMAIN ENTERED`.
+
+This proves the emulated H3 path through kernel entry with RedoxFS staged in RAM. It does not prove that the kernel or userspace can read/write the SD card after handoff.
 
 ### Why the existing production adapter cannot be reused
 
@@ -179,34 +179,33 @@ U-Boot supplies boot media, the loader constructs the kernel handoff, and
 
 ### H3 implementation gates
 
-- [ ] Verify U-Boot's actual `bootelf` register behavior and choose an
-      explicit H3 entry ABI. Capture the runtime FDT after U-Boot fixups.
-- [ ] Add a H3-specific entry/console path. Preserve the firmware-configured
-      DesignWare UART divisor and pinmux initially; do not write CCU or PIO
-      registers merely to make a serial test pass.
-- [ ] Add a bounded read-only RAM-disk `Disk` adapter and validate it against
-      the exact RedoxFS 0.8 image created by the existing CI.
-- [ ] Split the ARMv7 page-table mapping plan into platform-supplied MMIO
-      ranges. H3 must map UART0 before the kernel's early-console stage and
-      must not map the QEMU-virt PL011/VirtIO addresses.
-- [ ] Validate H3 RAM/reserved ranges against both the 512 MiB Orange Pi One
-      physical profile and QEMU's 1 GiB Orange Pi PC model. QEMU acceptance
-      uses its required `-m 1G`; the loader maps only PA
-      `0x40000000..0x60000000` into the kernel direct-map VA range
-      `0xC0000000..0xE0000000` and reserves PA `0x60000000..0x80000000`
-      in the final kernel memory map. Do not expose the upper half as Free
-      until the kernel's virtual layout is deliberately expanded.
-- [ ] Enter the real kernel with the shared 96-byte `KernelArgs` ABI and
-      require the kernel's actual `START ENTERED`, `FDT PARSED`,
-      `EARLY UART READY`, `GIC READY`, `TIMER READY` and
-      `ARMV7: KMAIN ENTERED` markers.
-- [ ] Keep the existing QEMU-virt production workflow as a separate control
-      and preserve its passing result.
+**Passed in QEMU CI:**
+- [x] Verify U-Boot's `bootelf -p` entry convention and provide the H3-specific
+      AArch32 entry shim and linker script.
+- [x] Preserve the firmware-configured DesignWare UART0 clock, pinmux, divisor
+      and line settings for the loader console.
+- [x] Stage the complete 128 MiB RedoxFS image in RAM and attach it through a
+      read-only RAM-backed `redoxfs::Disk`.
+- [x] Keep the H3 memory/FDT handoff separate from QEMU-virt PL011/VirtIO and
+      reserve the staged RedoxFS region against loader/kernel allocation.
+- [x] Reach the real kernel and require `ARMV7: KMAIN ENTERED` in
+      [run 49189438262](https://github.com/danimesq/bootloader/actions/runs/49189438262).
+- [x] Preserve the passing QEMU-virt production workflow as a separate control.
 
-Until these gates pass, H3 GICv2, architected-timer and UART code in the
-kernel are implementation candidates, not end-to-end H3 validation.
-The Orange Pi One physical board remains out of scope for debugging this
-milestone.
+**Still open after kernel entry:**
+- [ ] Validate the complete H3 clock/reset/pinmux ownership model rather than
+      relying on U-Boot's preserved state for UART or any future device.
+- [ ] Implement the native Allwinner MMC0 PIO host driver and expose it through
+      the Redox `driver-block` scheme.
+- [ ] Start the H3 rootfs from the SD-backed RedoxFS partition only after the
+      native MMC block scheme reports ready.
+- [ ] Exercise persistent writes, error recovery and power-cycle durability.
+- [ ] Validate the 512 MiB physical Orange Pi One profile and its actual board
+      wiring. QEMU Orange Pi PC is not physical-board evidence.
+
+The next storage gate belongs in `danimesq/base`, not in the H3 loader: the
+loader's current RAM-backed RedoxFS adapter remains useful as the boot-handoff
+test fixture, but it must not be mistaken for persistent SD storage.
 
 ## 🌈 H3 production-loader handoff
 
@@ -234,11 +233,7 @@ The H3 console uses DesignWare UART0 at `0x01c28000`, with the DTB's
 pinmux, divisor and line configuration established by U-Boot instead of
 reinitializing the UART with the QEMU PL011 settings.
 
-The new CI gate requires the complete RedoxFS RAM load, H3 loader entry,
-RAM-backed filesystem attachment, final handoff and the real kernel marker
-`ARMV7: KMAIN ENTERED`. Until that workflow passes, this is an implementation
-and test contract, not a verified H3 production boot. The RAM image is reserved
-from both the bootloader heap and the final kernel `KernelArgs.areas` map.
+The CI gate passed in [run 49189438262](https://github.com/danimesq/bootloader/actions/runs/49189438262). It requires the complete RedoxFS RAM load, H3 loader entry, RAM-backed filesystem attachment, final handoff and the real kernel marker `ARMV7: KMAIN ENTERED`. The RAM image is reserved from both the bootloader heap and the final kernel `KernelArgs.areas` map. This is verified QEMU kernel-entry evidence, not a native SD-backed rootfs or physical-board result.
 
 
 Before `bootelf`, the QEMU H3 boot command explicitly runs
