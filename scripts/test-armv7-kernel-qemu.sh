@@ -2,9 +2,10 @@
 set -euo pipefail
 
 # End-to-end ARMv7 test:
-# production bootloader -> RedoxFS -> real kernel -> User mode -> SVC write.
-# The tiny test executable is not the production Redox bootstrap. It proves
-# the first user instruction, the debug-scheme capability ABI and ARM EABI SVC.
+# production bootloader -> RedoxFS -> real kernel -> User mode -> SVC write
+# -> anonymous SYS_FMAP -> mapped userspace stack -> another SVC write.
+# The tiny test executable is not the production Redox bootstrap. The initial
+# kernel-started context has no userspace stack, so it must map one itself.
 
 : "${KERNEL_ELF:?Set KERNEL_ELF to the linked ARMv7 kernel.elf}"
 : "${BOOTLOADER_ELF:?Set BOOTLOADER_ELF to the production ARMv7 loader ELF}"
@@ -41,8 +42,9 @@ initfs_source="$work_dir/initfs-source"
 mkdir -p "$root/usr/lib/boot" "$initfs_source"
 cp "$KERNEL_ELF" "$root/usr/lib/boot/kernel"
 
-# Build a tiny static ARM ELF that opens the kernel's debug: capability and
-# writes a marker through SYS_WRITE (SVC #0) after the kernel enters User mode.
+# Build a tiny static ARM ELF that opens the kernel's debug: capability,
+# writes through SYS_WRITE, maps a 64 KiB anonymous RW stack with SYS_FMAP, and
+# writes again after switching SP to that mapping.
 "$ARM_AS" -march=armv7-a -o "$work_dir/userspace-smoke.o" \
     tests/armv7-userspace-smoke.S
 "$ARM_LD" -T tests/armv7-userspace-smoke.ld \
@@ -108,6 +110,13 @@ required_markers=(
     "ARMV7: BOOTSTRAP PROCESS RUNNABLE"
     "ARMV7: KMAIN ENTERING SCHEDULER"
     "ARMV7: USERSPACE ENTRY SVC WRITE PASSED"
+    "ARMV7: USERSPACE SVC FMAP STACK PASSED"
+)
+
+failure_markers=(
+    "ARMV7: USERSPACE DEBUG OPEN FAILED"
+    "ARMV7: USERSPACE SVC WRITE FAILED"
+    "ARMV7: USERSPACE SVC FMAP FAILED"
 )
 
 for marker in "${required_markers[@]}"; do
@@ -117,4 +126,11 @@ for marker in "${required_markers[@]}"; do
     fi
 done
 
-echo "PASS: production ARMv7 handoff reached kmain, entered User mode and completed a real SVC SYS_WRITE."
+for marker in "${failure_markers[@]}"; do
+    if grep -Fq "$marker" "$QEMU_LOG"; then
+        echo "ERROR: full-kernel QEMU userspace smoke reported failure: $marker" >&2
+        exit 1
+    fi
+done
+
+echo "PASS: production ARMv7 handoff reached User mode, completed SYS_WRITE, mapped an anonymous 64 KiB stack with SYS_FMAP, switched SP, and wrote again."
