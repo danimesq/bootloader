@@ -64,3 +64,8 @@ To learn how to contribute to this system component you need to read the followi
 ## Development
 
 To learn how to do development with this system component inside the Redox build system you need to read the [Build System](https://doc.redox-os.org/book/build-system-reference.html) and [Coding and Building](https://doc.redox-os.org/book/coding-and-building.html) pages.
+
+
+## Security hardening
+
+See the [security hardening mindset](./docs/SECURITY-HARDENING-MINDSET.md) for repository-specific threat modeling, secure engineering rules, review checklists, and evidence requirements. This is an engineering policy, not a security certification.
