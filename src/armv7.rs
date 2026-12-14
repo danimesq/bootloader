@@ -706,8 +706,7 @@ mod tests {
             base: 0x8000_0000,
             size: 0x1000,
         }];
-        assert!(
-            push_direct_ram_mappings(&mut mappings, &mut count, &ram, DIRECT_MAP_LIMIT).is_err()
-        );
+        push_direct_ram_mappings(&mut mappings, &mut count, &ram, DIRECT_MAP_LIMIT).unwrap();
+        assert_eq!(count, 0, "RAM above the direct-map limit must remain unmapped");
     }
 }
