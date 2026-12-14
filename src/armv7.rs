@@ -218,6 +218,7 @@ fn push_direct_ram_mappings(
     mappings: &mut [Mapping; MAX_MAPPINGS],
     count: &mut usize,
     ram: &[PhysicalRange],
+    physical_limit: u64,
 ) -> Result<(), &'static str> {
     for range in ram {
         let end = range
@@ -229,12 +230,7 @@ fn push_direct_ram_mappings(
         if start >= aligned_end {
             continue;
         }
-        let direct_map_end = if crate::os::armv7::is_h3_platform() {
-            H3_DIRECT_MAP_PHYSICAL_END
-        } else {
-            DIRECT_MAP_LIMIT
-        };
-        let mapped_end = aligned_end.min(direct_map_end);
+        let mapped_end = aligned_end.min(physical_limit);
         if start >= mapped_end {
             continue;
         }
@@ -435,7 +431,23 @@ unsafe fn paging_create_inner(
     }; MAX_MAPPINGS];
     let mut mapping_count = 0usize;
 
-    push_direct_ram_mappings(&mut mappings, &mut mapping_count, description.ram())?;
+    let direct_map_physical_limit = if crate::os::armv7::is_h3_platform() {
+        H3_DIRECT_MAP_PHYSICAL_END
+    } else {
+        DIRECT_MAP_LIMIT
+    };
+    push_direct_ram_mappings(
+        &mut mappings,
+        &mut mapping_count,
+        description.ram(),
+        direct_map_physical_limit,
+    )?;
+    if crate::os::armv7::is_h3_platform() {
+        println!(
+            "ARMV7: H3 DIRECT MAP PA=0x40000000..{:#010X} VA=0xC0000000..0xE0000000",
+            H3_DIRECT_MAP_PHYSICAL_END
+        );
+    }
 
     let image_start = unsafe { ptr::addr_of!(__image_start) as u64 };
     let image_end = unsafe { ptr::addr_of!(__image_end) as u64 };
@@ -663,6 +675,30 @@ mod tests {
     }
 
     #[test]
+    fn clips_one_gib_h3_ram_to_the_kernel_512_mib_direct_map() {
+        let mut mappings = [mapping(0, 0, 0); 4];
+        let mut count = 0;
+        let ram = [PhysicalRange {
+            base: 0x4000_0000,
+            size: 0x4000_0000,
+        }];
+
+        push_direct_ram_mappings(
+            &mut mappings,
+            &mut count,
+            &ram,
+            H3_DIRECT_MAP_PHYSICAL_END,
+        )
+        .unwrap();
+
+        assert_eq!(count, 1);
+        assert_eq!(mappings[0].physical_base, 0x4000_0000);
+        assert_eq!(mappings[0].virtual_base, 0xC000_0000);
+        assert_eq!(mappings[0].size, 0x2000_0000);
+        assert_eq!(mappings[0].virtual_base + mappings[0].size, 0xE000_0000);
+    }
+
+    #[test]
     fn rejects_direct_map_ranges_outside_the_kernel_window() {
         let mut mappings = [mapping(0, 0, 0); 4];
         let mut count = 0;
@@ -670,6 +706,8 @@ mod tests {
             base: 0x8000_0000,
             size: 0x1000,
         }];
-        assert!(push_direct_ram_mappings(&mut mappings, &mut count, &ram).is_err());
+        assert!(
+            push_direct_ram_mappings(&mut mappings, &mut count, &ram, DIRECT_MAP_LIMIT).is_err()
+        );
     }
 }
