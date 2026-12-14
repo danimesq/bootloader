@@ -683,13 +683,8 @@ mod tests {
             size: 0x4000_0000,
         }];
 
-        push_direct_ram_mappings(
-            &mut mappings,
-            &mut count,
-            &ram,
-            H3_DIRECT_MAP_PHYSICAL_END,
-        )
-        .unwrap();
+        push_direct_ram_mappings(&mut mappings, &mut count, &ram, H3_DIRECT_MAP_PHYSICAL_END)
+            .unwrap();
 
         assert_eq!(count, 1);
         assert_eq!(mappings[0].physical_base, 0x4000_0000);
@@ -707,6 +702,9 @@ mod tests {
             size: 0x1000,
         }];
         push_direct_ram_mappings(&mut mappings, &mut count, &ram, DIRECT_MAP_LIMIT).unwrap();
-        assert_eq!(count, 0, "RAM above the direct-map limit must remain unmapped");
+        assert_eq!(
+            count, 0,
+            "RAM above the direct-map limit must remain unmapped"
+        );
     }
 }
