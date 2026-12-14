@@ -26,9 +26,12 @@ const PAGE_SIZE: u64 = 4096;
 const PAGE_MASK: u64 = PAGE_SIZE - 1;
 const PHYS_OFFSET: u64 = 0x8000_0000;
 const DIRECT_MAP_LIMIT: u64 = 0x8000_0000;
+// Kernel linker layout: VA 0xE000_0000 begins the heap, so the
+// PHYS_OFFSET=0x8000_0000 direct map can cover only 512 MiB from H3 PA 0x4000_0000.
+const H3_DIRECT_MAP_PHYSICAL_END: u64 = 0x6000_0000;
 const VIRTUAL_ADDRESS_LIMIT: u64 = 1u64 << 32;
 // The active platform backend supplies its UART MMIO range.
-// Budget enough L3 tables for the H3 1 GiB direct map, plus the
+// Budget enough L3 tables for the H3 512 MiB kernel direct map, plus the
 // loader, kernel image and MMIO mappings. QEMU virt uses a smaller subset.
 const PAGE_TABLE_COUNT: usize = 1024;
 const MAX_MAPPINGS: usize = 512;
@@ -226,8 +229,14 @@ fn push_direct_ram_mappings(
         if start >= aligned_end {
             continue;
         }
-        if aligned_end > DIRECT_MAP_LIMIT {
-            return Err("RAM extends beyond the kernel's 2 GiB ARMv7 direct-map window");
+        let direct_map_end = if crate::os::armv7::is_h3_platform() {
+            H3_DIRECT_MAP_PHYSICAL_END
+        } else {
+            DIRECT_MAP_LIMIT
+        };
+        let mapped_end = aligned_end.min(direct_map_end);
+        if start >= mapped_end {
+            continue;
         }
 
         add_mapping(
@@ -236,7 +245,7 @@ fn push_direct_ram_mappings(
             Mapping {
                 virtual_base: start + PHYS_OFFSET,
                 physical_base: start,
-                size: aligned_end - start,
+                size: mapped_end - start,
                 attribute: MemoryAttribute::NormalWriteBack,
                 writable: true,
                 executable: false,
@@ -505,7 +514,7 @@ unsafe fn paging_create_inner(
     // made. The allocator's high-water prefix includes kernel segments,
     // bootstrap/initfs, environment, boot stack and the initial page tables.
     let heap = crate::os::armv7::heap_used_range();
-    let mut reservations = [PhysicalRange { base: 0, size: 0 }; 5];
+    let mut reservations = [PhysicalRange { base: 0, size: 0 }; 6];
     let mut reservation_count = 0usize;
     reservations[reservation_count] = PhysicalRange {
         base: image_start,
@@ -528,6 +537,15 @@ unsafe fn paging_create_inner(
         reservations[reservation_count] = PhysicalRange {
             base: 0x4000_0000,
             size: 0x0010_0000,
+        };
+        reservation_count += 1;
+    }
+    // The kernel receives only RAM represented by the direct-map window.
+    // Preserve the remaining physical DRAM instead of advertising it Free.
+    if crate::os::armv7::is_h3_platform() {
+        reservations[reservation_count] = PhysicalRange {
+            base: H3_DIRECT_MAP_PHYSICAL_END,
+            size: DIRECT_MAP_LIMIT - H3_DIRECT_MAP_PHYSICAL_END,
         };
         reservation_count += 1;
     }
