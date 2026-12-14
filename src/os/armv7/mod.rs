@@ -35,6 +35,10 @@ const QEMU_DTB_WINDOW_SIZE: u64 = 0x0010_0000;
 const MAX_HEAP_SIZE: usize = 128 * 1024 * 1024;
 const RESERVED_TAIL_SIZE: usize = 16 * 1024 * 1024;
 const KERNEL_DIRECT_MAP_LIMIT: u64 = 0x8000_0000;
+// The paired kernel layout reserves VA 0xE000_0000 for its heap. With
+// PHYS_OFFSET=0x8000_0000, only the first 512 MiB at H3 PA 0x4000_0000
+// can be exposed through the contiguous direct map (VA 0xC000_0000..0xE000_0000).
+const H3_KERNEL_DIRECT_MAP_END: u64 = 0x6000_0000;
 
 #[repr(C, align(4096))]
 struct FdtStorage([u8; FDT_CAPACITY]);
@@ -226,7 +230,7 @@ fn choose_heap(
     source_fdt: PhysicalRange,
     ramdisk: Option<PhysicalRange>,
 ) -> Result<(), &'static str> {
-    let mut reservations = [PhysicalRange { base: 0, size: 0 }; 4];
+    let mut reservations = [PhysicalRange { base: 0, size: 0 }; 5];
     let mut reservation_count = 0;
     reservations[reservation_count] = image;
     reservation_count += 1;
@@ -241,6 +245,15 @@ fn choose_heap(
     }
     if let Some(ramdisk) = ramdisk {
         reservations[reservation_count] = ramdisk;
+        reservation_count += 1;
+    }
+    // Keep the upper 512 MiB of QEMU's 1 GiB H3 DRAM out of the allocator.
+    // The paired kernel's contiguous PHYS_OFFSET map ends at VA 0xE000_0000.
+    if unsafe { ACTIVE_H3_PLATFORM } {
+        reservations[reservation_count] = PhysicalRange {
+            base: H3_KERNEL_DIRECT_MAP_END,
+            size: KERNEL_DIRECT_MAP_LIMIT - H3_KERNEL_DIRECT_MAP_END,
+        };
         reservation_count += 1;
     }
 
