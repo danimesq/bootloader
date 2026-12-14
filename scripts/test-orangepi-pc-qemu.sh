@@ -30,7 +30,7 @@ status=0
 
 timeout --kill-after=5s "$QEMU_TIMEOUT" "$QEMU" \
     -machine orangepi-pc \
-    -m 512M \
+    -m 1G \
     -nographic \
     -monitor none \
     -no-reboot \
