@@ -76,7 +76,7 @@ bash scripts/test-orangepi-pc-qemu.sh \
   build/orangepi-pc-qemu.log
 ~~~
 
-The GitHub Actions workflow performs these builds using pinned dependencies and uploads both the SD image and serial evidence. The current H3 QEMU acceptance run uses `-m 512M`, matching the Orange Pi One memory profile and the kernel's documented high-half layout. Do not remove this override casually: QEMU's `orangepi-pc` default is 1 GiB, which makes the direct physical map extend into the kernel's `0xF0000000` high-half ELF window.
+The GitHub Actions workflow performs these builds using pinned dependencies and uploads both the SD image and serial evidence. QEMU's `orangepi-pc` model requires 1 GiB of RAM, so the acceptance script uses `-m 1G`. The paired kernel layout currently exposes only the lower 512 MiB of H3 DRAM through its contiguous direct map: PA `0x40000000..0x60000000` maps to VA `0xC0000000..0xE0000000`. The upper physical half, PA `0x60000000..0x80000000`, remains represented as Reserved in the bootloader's final memory map and is not installed in the kernel physmap. This preserves the real 1 GiB QEMU machine without colliding with the kernel heap at VA `0xE0000000` or the high-half image at `0xF0000000`.
 
 ## 🌈 Verified QEMU SD boot (2026-12-13)
 
@@ -189,13 +189,13 @@ U-Boot supplies boot media, the loader constructs the kernel handoff, and
 - [ ] Split the ARMv7 page-table mapping plan into platform-supplied MMIO
       ranges. H3 must map UART0 before the kernel's early-console stage and
       must not map the QEMU-virt PL011/VirtIO addresses.
-- [ ] Validate H3 RAM/reserved ranges against the 512 MiB Orange Pi One
-      profile. The current QEMU acceptance script explicitly uses `-m 512M`
-      to match that profile; QEMU's Orange Pi PC default is 1 GiB and overlaps
-      the kernel's fixed `0xF0000000` high-half window when the complete
-      1 GiB direct map is installed. A separate 1 GiB layout requires a
-      deliberate kernel/physmap layout change, not just a larger page-table
-      pool.
+- [ ] Validate H3 RAM/reserved ranges against both the 512 MiB Orange Pi One
+      physical profile and QEMU's 1 GiB Orange Pi PC model. QEMU acceptance
+      uses its required `-m 1G`; the loader maps only PA
+      `0x40000000..0x60000000` into the kernel direct-map VA range
+      `0xC0000000..0xE0000000` and reserves PA `0x60000000..0x80000000`
+      in the final kernel memory map. Do not expose the upper half as Free
+      until the kernel's virtual layout is deliberately expanded.
 - [ ] Enter the real kernel with the shared 96-byte `KernelArgs` ABI and
       require the kernel's actual `START ENTERED`, `FDT PARSED`,
       `EARLY UART READY`, `GIC READY`, `TIMER READY` and
