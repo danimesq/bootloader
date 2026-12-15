@@ -116,6 +116,7 @@ required_markers=(
     "ARMV7: USERSPACE PROC CONTEXT B FORCEKILL REQUESTED"
     "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
     "ARMV7: USERSPACE PROC HANDLES CLOSED"
+    "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=2"
     "ARMV7: CONTEXT FIELDS RELEASED id=2"
     "ARMV7: USERSPACE CONTEXT STATUS DEAD"
     "ARMV7: USERSPACE CONTEXT REMOVED FROM SCHEDULER REGISTRY"
@@ -163,11 +164,14 @@ ordered_markers=(
     "ARMV7: SCHEDULER SWITCHED AWAY FROM DEAD USER CONTEXT"
     "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
     "ARMV7: USERSPACE PROC HANDLES CLOSED"
+    "ARMV7: FRAME PAGES RETURNED TO ALLOCATOR"
+    "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=2"
     "ARMV7: CONTEXT FIELDS RELEASED id=2"
 )
 previous_line=0
 for marker in "${ordered_markers[@]}"; do
-    line="$(grep -nF "$marker" "$QEMU_LOG" | head -n 1 | cut -d: -f1)"
+    line="$(awk -v marker="$marker" -v previous_line="$previous_line" \
+        'NR > previous_line && index($0, marker) { print NR; exit }' "$QEMU_LOG")"
     if [[ -z "$line" || "$line" -le "$previous_line" ]]; then
         echo "ERROR: ForceKill lifecycle marker is missing or out of order: $marker" >&2
         exit 1
