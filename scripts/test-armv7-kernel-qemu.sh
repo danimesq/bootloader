@@ -124,6 +124,8 @@ failure_markers=(
     "ARMV7: USERSPACE PROC SCHEME MISSING"
     "ARMV7: USERSPACE PROC OPEN FAILED"
     "ARMV7: USERSPACE PROC EXIT RETURNED"
+    "KERNEL PANIC"
+    "Unhandled ARMv7 data abort"
 )
 
 for marker in "${required_markers[@]}"; do
@@ -140,4 +142,4 @@ for marker in "${failure_markers[@]}"; do
     fi
 done
 
-echo "PASS: production ARMv7 handoff reached User mode, completed SYS_WRITE, mapped an anonymous 64 KiB stack with SYS_FMAP, switched SP, and requested self-termination through kernel.proc/cur-context."
+echo "PASS: production ARMv7 handoff reached User mode, completed SYS_WRITE, mapped an anonymous 64 KiB stack with SYS_FMAP, switched SP, and verified RW stack access and requested self-termination through kernel.proc/cur-context."
