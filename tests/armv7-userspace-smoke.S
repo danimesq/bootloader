@@ -312,12 +312,10 @@ _start:
     bne .Lclosed_handle_unexpected
     DEBUG_WRITE closed_handle_rejected_message, closed_handle_rejected_message_end
 
-    /* Close all remaining ProcScheme handles created by this fixture. */
-    mov r0, #7
-    ldr r7, =0x20000006         /* SYS_CLOSE */
-    svc #0
-    cmp r0, #0
-    blt .Lclose_failed
+    /*
+     * fd 7 was already closed above and its EBADF behavior verified.
+     * Close only the still-open ProcScheme handles here.
+     */
     mov r0, #4
     ldr r7, =0x20000006
     svc #0
