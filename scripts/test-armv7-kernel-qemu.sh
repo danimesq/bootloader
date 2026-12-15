@@ -114,6 +114,9 @@ required_markers=(
     "ARMV7: USERSPACE FMAP STACK ACCESS PASSED"
     "ARMV7: USERSPACE PROC OPEN PASSED"
     "ARMV7: USERSPACE PROC EXIT REQUESTED"
+    "ARMV7: USERSPACE CONTEXT STATUS DEAD"
+    "ARMV7: USERSPACE CONTEXT REMOVED FROM SCHEDULER REGISTRY"
+    "ARMV7: SCHEDULER SWITCHED AWAY FROM DEAD USER CONTEXT"
 )
 
 failure_markers=(
@@ -142,4 +145,4 @@ for marker in "${failure_markers[@]}"; do
     fi
 done
 
-echo "PASS: production ARMv7 handoff reached User mode, completed SYS_WRITE, mapped an anonymous 64 KiB stack with SYS_FMAP, switched SP, and verified RW stack access and requested self-termination through kernel.proc/cur-context."
+echo "PASS: production ARMv7 handoff reached User mode, completed SYS_WRITE and SYS_FMAP, verified the RW userspace stack, marked the ForceKill context Dead, removed it from the scheduler registry, and switched the scheduler to a distinct context without returning to userspace."
