@@ -116,9 +116,8 @@ _start:
     ldr r0, [r0, #4]            /* kernel.proc scheme-root capability. */
     ldr r1, =cur_context_path
     mov r2, #11                 /* strlen("cur-context"). */
-    ldr r3, =0x00020000         /* O_WRONLY */
-    mov r4, #2                  /* Install the process-control handle as fd 2. */
-    ldr r7, =0x101003da         /* SYS_OPENAT_INTO2 */
+    mov r3, #2                  /* Install the process-control handle as fd 2. */
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO: ProcScheme opens through kdup. */
     svc #0
     cmp r0, #0
     blt .Lproc_open_failed
@@ -156,7 +155,7 @@ _start:
     sub r2, r2, r1
     ldr r7, =0x21000004         /* SYS_WRITE */
     svc #0
-    b .Lproc_exit_returned
+    b .Lhalt
 
 .Lfmap_stack_failed:
     mov r0, #1
@@ -165,7 +164,7 @@ _start:
     sub r2, r2, r1
     ldr r7, =0x21000004
     svc #0
-    b .Lfmap_stack_failed
+    b .Lhalt
 
 .Lproc_missing:
     mov r0, #1
@@ -174,20 +173,47 @@ _start:
     sub r2, r2, r1
     ldr r7, =0x21000004
     svc #0
-    b .Lproc_missing
+    b .Lhalt
 
 .Lproc_open_failed:
+    /* Preserve the original negative errno and format it as eight hex digits. */
+    mov r5, r0
+    sub sp, sp, #8
+    mov r6, #0
+.Lproc_errno_hex_loop:
+    mov r4, r5, lsr #28
+    cmp r4, #9
+    addls r4, r4, #48           /* '0'..'9' */
+    addhi r4, r4, #87           /* 'a'..'f' */
+    strb r4, [sp, r6]
+    mov r5, r5, lsl #4
+    add r6, r6, #1
+    cmp r6, #8
+    bne .Lproc_errno_hex_loop
+
     mov r0, #1
-    ldr r1, =proc_open_error_message
-    ldr r2, =proc_open_error_message_end
+    ldr r1, =proc_open_error_prefix
+    ldr r2, =proc_open_error_prefix_end
     sub r2, r2, r1
-    ldr r7, =0x21000004
+    ldr r7, =0x21000004         /* SYS_WRITE */
     svc #0
-    b .Lproc_open_failed
 
-3:  b 3b                       /* Retained only for the existing early failure paths. */
+    mov r0, #1
+    mov r1, sp
+    mov r2, #8
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
 
-4:  b 4b                       /* Debug scheme capability was not present. */
+    mov r0, #1
+    ldr r1, =line_end
+    mov r2, #2
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    b .Lhalt
+
+3:  b .Lhalt                   /* Retained only for the existing early failure paths. */
+
+4:  b .Lhalt                   /* Debug scheme capability was not present. */
 
 5:  mov r0, #1
     ldr r1, =open_error_message
@@ -195,7 +221,7 @@ _start:
     sub r2, r2, r1
     ldr r7, =0x21000004
     svc #0
-    b 5b
+    b .Lhalt
 
 6:  mov r0, #1
     ldr r1, =write_error_message
@@ -203,7 +229,10 @@ _start:
     sub r2, r2, r1
     ldr r7, =0x21000004
     svc #0
-    b 6b
+    b .Lhalt
+
+.Lhalt:
+    b .Lhalt                  /* Report a failure once; never flood the QEMU serial log. */
 
 7:  mov r0, #1
     ldr r1, =fmap_error_message
@@ -211,7 +240,7 @@ _start:
     sub r2, r2, r1
     ldr r7, =0x21000004
     svc #0
-    b 7b
+    b .Lhalt
 
 .align 3
 anonymous_stack_map:
@@ -269,8 +298,11 @@ proc_exit_returned_message_end:
 proc_missing_message:
     .ascii "ARMV7: USERSPACE PROC SCHEME MISSING\r\n"
 proc_missing_message_end:
-proc_open_error_message:
-    .ascii "ARMV7: USERSPACE PROC OPEN FAILED\r\n"
-proc_open_error_message_end:
+proc_open_error_prefix:
+    .ascii "ARMV7: USERSPACE PROC OPEN FAILED errno=0x"
+proc_open_error_prefix_end:
+
+line_end:
+    .ascii "\r\n"
 
 .ltorg
