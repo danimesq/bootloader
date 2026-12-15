@@ -117,7 +117,7 @@ required_markers=(
     "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
     "ARMV7: USERSPACE PROC CONTEXT B HANDLES CLOSED"
     "ARMV7: USERSPACE PROC CONTEXT A HANDLES CLOSED"
-    "ARMV7: USERSPACE PROC CONTEXT A EXIT FAULT REQUESTED"
+    "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL REQUESTED"
     "ARMV7: ADDRESS SPACE FINAL OWNER RELEASED; GRANTS CLEANED"
     "ARMV7: ADDRESS SPACE PAGE TABLE RETURNED TO ALLOCATOR"
     "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=2 remaining_strong_refs=0 FINAL"
@@ -138,7 +138,7 @@ failure_markers=(
     "ARMV7: USERSPACE PROC WORKER DID NOT ADVANCE"
     "ARMV7: USERSPACE PROC FORCEKILL FAILED"
     "ARMV7: USERSPACE PROC HANDLE CLOSE FAILED"
-    "ARMV7: USERSPACE PROC CONTEXT A EXIT FAULT RETURNED"
+    "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL RETURNED"
     "KERNEL PANIC"
     "Unhandled ARMv7 data abort"
 )
@@ -229,10 +229,10 @@ for context_id in 3 4 5; do
     assert_reclaimed_pages "$context_id"
 done
 
-# A is the final owner. It closes its Proc handles, then a user-mode fault
-# enters the ordinary unhandled-exception exit path and reclaims its Context.
+# A is the final owner. Its self-ForceKill must close the active unpositioned
+# status handle, clean the shared address space and finally destroy its Context.
 require_next "ARMV7: USERSPACE PROC CONTEXT A HANDLES CLOSED"
-require_next "ARMV7: USERSPACE PROC CONTEXT A EXIT FAULT REQUESTED"
+require_next "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL REQUESTED"
 require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT BEFORE id=2"
 require_next "ARMV7: ADDRESS SPACE FINAL OWNER RELEASED; GRANTS CLEANED"
 require_next "ARMV7: FRAME PAGES RETURNED TO ALLOCATOR"
