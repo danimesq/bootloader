@@ -117,7 +117,7 @@ required_markers=(
     "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
     "ARMV7: USERSPACE PROC CONTEXT B HANDLES CLOSED"
     "ARMV7: USERSPACE PROC CONTEXT A HANDLES CLOSED"
-    "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL REQUESTED"
+    "ARMV7: USERSPACE PROC CONTEXT A EXIT FAULT REQUESTED"
     "ARMV7: ADDRESS SPACE FINAL OWNER RELEASED; GRANTS CLEANED"
     "ARMV7: ADDRESS SPACE PAGE TABLE RETURNED TO ALLOCATOR"
     "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=2 remaining_strong_refs=0 FINAL"
@@ -138,7 +138,7 @@ failure_markers=(
     "ARMV7: USERSPACE PROC WORKER DID NOT ADVANCE"
     "ARMV7: USERSPACE PROC FORCEKILL FAILED"
     "ARMV7: USERSPACE PROC HANDLE CLOSE FAILED"
-    "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL RETURNED"
+    "ARMV7: USERSPACE PROC CONTEXT A EXIT FAULT RETURNED"
     "KERNEL PANIC"
     "Unhandled ARMv7 data abort"
 )
@@ -221,7 +221,7 @@ for context_id in 3 4 5; do
     require_next "ARMV7: SCHEDULER SWITCHED AWAY FROM DEAD USER CONTEXT id=$context_id"
     require_next "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
     require_next "ARMV7: FRAME PAGES RETURNED TO ALLOCATOR"
-    require_next "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=$context_id remaining_strong_refs=2"
+    require_next "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=$context_id remaining_strong_refs=3"
     require_next "ARMV7: CONTEXT FIELDS RELEASED id=$context_id"
     require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT AFTER id=$context_id"
     require_next "ARMV7: USERSPACE PROC CONTEXT B HANDLES CLOSED"
@@ -229,10 +229,10 @@ for context_id in 3 4 5; do
     assert_reclaimed_pages "$context_id"
 done
 
-# A is the final owner. Its self-ForceKill must clean grants, return the
-# page-table frame and userspace pages, then destroy its Context.
+# A is the final owner. It closes its Proc handles, then a user-mode fault
+# enters the ordinary unhandled-exception exit path and reclaims its Context.
 require_next "ARMV7: USERSPACE PROC CONTEXT A HANDLES CLOSED"
-require_next "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL REQUESTED"
+require_next "ARMV7: USERSPACE PROC CONTEXT A EXIT FAULT REQUESTED"
 require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT BEFORE id=2"
 require_next "ARMV7: ADDRESS SPACE FINAL OWNER RELEASED; GRANTS CLEANED"
 require_next "ARMV7: FRAME PAGES RETURNED TO ALLOCATOR"
@@ -249,4 +249,4 @@ count_at_least "ARMV7: USERSPACE PROC CONTEXT B STARTED" 3
 count_at_least "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN" 3
 count_at_least "ARMV7: USERSPACE PROC CONTEXT B HANDLES CLOSED" 3
 
-echo "PASS: three B create/start/kill/close cycles reclaimed their Context resources without destroying A's shared address space; A then self-terminated, released the final address-space owner, returned the page table and user pages, and passed before/after physical allocator accounting."
+echo "PASS: three B create/start/kill/close cycles reclaimed their Context resources without destroying A's shared address space; A then exited through an unhandled user-mode fault, released the final address-space owner, returned the page table and user pages, and passed before/after physical allocator accounting."
