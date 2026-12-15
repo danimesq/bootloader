@@ -63,6 +63,25 @@ _start:
     add r1, r0, #0x10000
     bic sp, r1, #7
 
+    /* Touch both ends of an 8-byte stack frame to prove the mapping is RW. */
+    ldr r3, =0xa32f00d1
+    ldr r4, =0x51accafe
+    push {r3, r4}
+    pop {r5, r6}
+    cmp r3, r5
+    bne .Lfmap_stack_failed
+    cmp r4, r6
+    bne .Lfmap_stack_failed
+
+    mov r0, #1
+    ldr r1, =fmap_stack_message
+    ldr r2, =fmap_stack_message_end
+    sub r2, r2, r1
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmp r0, #0
+    blt 6f
+
     /* A second write proves execution continued after SYS_FMAP and stack setup. */
     mov r0, #1
     ldr r1, =fmap_message
@@ -139,6 +158,15 @@ _start:
     svc #0
     b .Lproc_exit_returned
 
+.Lfmap_stack_failed:
+    mov r0, #1
+    ldr r1, =fmap_stack_error_message
+    ldr r2, =fmap_stack_error_message_end
+    sub r2, r2, r1
+    ldr r7, =0x21000004
+    svc #0
+    b .Lfmap_stack_failed
+
 .Lproc_missing:
     mov r0, #1
     ldr r1, =proc_missing_message
@@ -203,6 +231,12 @@ entry_message_end:
 fmap_message:
     .ascii "ARMV7: USERSPACE SVC FMAP STACK PASSED\r\n"
 fmap_message_end:
+fmap_stack_message:
+    .ascii "ARMV7: USERSPACE FMAP STACK ACCESS PASSED\r\n"
+fmap_stack_message_end:
+fmap_stack_error_message:
+    .ascii "ARMV7: USERSPACE FMAP STACK ACCESS FAILED\r\n"
+fmap_stack_error_message_end:
 
 open_error_message:
     .ascii "ARMV7: USERSPACE DEBUG OPEN FAILED\r\n"
