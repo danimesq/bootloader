@@ -116,6 +116,8 @@ required_markers=(
     "ARMV7: USERSPACE PROC CONTEXT B FORCEKILL REQUESTED"
     "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
     "ARMV7: USERSPACE PROC HANDLES CLOSED"
+    "ARMV7: CONTEXT FINAL ARC RELEASE BEGIN id=2"
+    "ARMV7: FRAME PAGES RETURNED TO ALLOCATOR"
     "ARMV7: USERSPACE CONTEXT STATUS DEAD"
     "ARMV7: USERSPACE CONTEXT REMOVED FROM SCHEDULER REGISTRY"
     "ARMV7: SCHEDULER SWITCHED AWAY FROM DEAD USER CONTEXT"
@@ -162,6 +164,8 @@ ordered_markers=(
     "ARMV7: SCHEDULER SWITCHED AWAY FROM DEAD USER CONTEXT"
     "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
     "ARMV7: USERSPACE PROC HANDLES CLOSED"
+    "ARMV7: CONTEXT FINAL ARC RELEASE BEGIN id=2"
+    "ARMV7: FRAME PAGES RETURNED TO ALLOCATOR"
 )
 previous_line=0
 for marker in "${ordered_markers[@]}"; do
@@ -173,4 +177,4 @@ for marker in "${ordered_markers[@]}"; do
     previous_line="$line"
 done
 
-echo "PASS: production ARMv7 handoff created and started a second userspace context through ProcScheme, observed its shared counter advance, requested non-self ForceKill, proved the counter frozen while the requester continued, closed all fixture handles, and observed kernel Dead/registry-removal/scheduler-switch markers."
+echo "PASS: production ARMv7 handoff created and started a second userspace context through ProcScheme, observed its shared counter advance, requested non-self ForceKill, proved the counter frozen while the requester continued, closed all fixture handles, observed the final strong-Arc context destructor, and observed physical pages returned to the buddy allocator."
