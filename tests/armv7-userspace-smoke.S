@@ -261,6 +261,54 @@ _start:
     blo .Lprove_frozen
     DEBUG_WRITE counter_frozen_message, counter_frozen_message_end
 
+    /* A dead context must not be restartable through a fresh start handle. */
+    mov r0, #3
+    ldr r1, =start_path
+    mov r2, #5
+    mov r3, #8
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #8
+    ldr r1, =start_payload
+    mov r2, #4
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmn r0, #22                 /* -EINVAL: Start is one-shot */
+    bne .Lrestart_unexpected
+    DEBUG_WRITE restart_rejected_message, restart_rejected_message_end
+    mov r0, #8
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    /* Stop on a dead context must return EOWNERDEAD. */
+    mov r0, #7
+    ldr r1, =stop_command
+    mov r2, #4
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmn r0, #130                /* -EOWNERDEAD */
+    bne .Ldead_stop_unexpected
+    DEBUG_WRITE dead_stop_rejected_message, dead_stop_rejected_message_end
+
+    /* A closed Proc handle must reject subsequent operations with EBADF. */
+    mov r0, #7
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+    mov r0, #7
+    ldr r1, =stop_command
+    mov r2, #4
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmn r0, #9                  /* -EBADF */
+    bne .Lclosed_handle_unexpected
+    DEBUG_WRITE closed_handle_rejected_message, closed_handle_rejected_message_end
+
     /* Close all remaining ProcScheme handles created by this fixture. */
     mov r0, #7
     ldr r7, =0x20000006         /* SYS_CLOSE */
@@ -316,6 +364,15 @@ _start:
 .Lclose_failed:
     DEBUG_WRITE close_failed_message, close_failed_message_end
     b .Lhalt
+.Lrestart_unexpected:
+    DEBUG_WRITE restart_unexpected_message, restart_unexpected_message_end
+    b .Lhalt
+.Ldead_stop_unexpected:
+    DEBUG_WRITE dead_stop_unexpected_message, dead_stop_unexpected_message_end
+    b .Lhalt
+.Lclosed_handle_unexpected:
+    DEBUG_WRITE closed_handle_unexpected_message, closed_handle_unexpected_message_end
+    b .Lhalt
 
 .align 3
 bootstrap_stack_map:
@@ -348,6 +405,8 @@ status_path:
 .align 2
 force_kill_command:
     .word 0xffffffff             /* ContextVerb::ForceKill */
+stop_command:
+    .word 1                      /* ContextVerb::Stop */
 start_payload:
     .word 1
 worker_addrspace_config:
@@ -422,6 +481,24 @@ forcekill_requested_message_end:
 counter_frozen_message:
     .ascii "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN\r\n"
 counter_frozen_message_end:
+restart_rejected_message:
+    .ascii "ARMV7: DEAD CONTEXT RESTART REJECTED\r\n"
+restart_rejected_message_end:
+dead_stop_rejected_message:
+    .ascii "ARMV7: DEAD CONTEXT STOP REJECTED\r\n"
+dead_stop_rejected_message_end:
+closed_handle_rejected_message:
+    .ascii "ARMV7: CLOSED PROC HANDLE REJECTED\r\n"
+closed_handle_rejected_message_end:
+restart_unexpected_message:
+    .ascii "ARMV7: DEAD CONTEXT RESTART UNEXPECTEDLY SUCCEEDED\r\n"
+restart_unexpected_message_end:
+dead_stop_unexpected_message:
+    .ascii "ARMV7: DEAD CONTEXT STOP UNEXPECTEDLY SUCCEEDED\r\n"
+dead_stop_unexpected_message_end:
+closed_handle_unexpected_message:
+    .ascii "ARMV7: CLOSED PROC HANDLE UNEXPECTEDLY WORKED\r\n"
+closed_handle_unexpected_message_end:
 handles_closed_message:
     .ascii "ARMV7: USERSPACE PROC HANDLES CLOSED\r\n"
 handles_closed_message_end:
