@@ -43,7 +43,7 @@ _start:
     b .Ldebug_find
 .Ldebug_found:
     ldr r0, [r0, #4]
-    adr r1, empty_path
+    ldr r1, =empty_path
     mov r2, #0
     ldr r3, =0x00020000         /* O_WRONLY */
     mov r4, #1
