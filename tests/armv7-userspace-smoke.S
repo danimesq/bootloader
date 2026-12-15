@@ -2,68 +2,69 @@
 .arch armv7-a
 .arm
 
-.section .text.boot, "ax", %progbits
-.global _start
-.type _start, %function
-_start:
-    /*
-     * The kernel starts the initial bootstrap context without a userspace
-     * stack. First find the Debug scheme capability so we can report progress.
-     * KernelSchemeInfo is 8 bytes on AArch32: u8 scheme id, 3 bytes padding,
-     * then a 32-bit descriptor.
-     */
-    ldr r0, =0x7fffc000
-    ldr r1, [r0]                /* Number of kernel scheme entries. */
-    add r0, r0, #4              /* First KernelSchemeInfo. */
-    mov r2, #0
+/*
+ * Real two-context ProcScheme acceptance fixture.
+ *
+ * Context A creates B through new-context, gives B A's address space plus a
+ * separate mapped stack, installs B's PC/SP through current-addrspace, and
+ * starts B through start. B increments a shared counter and yields on every
+ * iteration. A observes progress, requests non-self ForceKill through B's
+ * status handle, and proves the counter freezes while A keeps executing.
+ */
 
-1:  cmp r2, r1
-    bhs 4f
-    ldrb r3, [r0]
-    cmp r3, #1                  /* GlobalSchemes::Debug */
-    beq 2f
-    add r0, r0, #8
-    add r2, r2, #1
-    b 1b
-
-2:  ldr r0, [r0, #4]            /* Debug scheme-root capability. */
-    adr r1, empty_path
-    mov r2, #0                  /* Empty path opens debug: default. */
-    ldr r3, =0x00020000         /* O_WRONLY */
-    mov r4, #1                  /* Install as stdout. */
-    ldr r7, =0x101003da         /* SYS_OPENAT_INTO2 */
-    svc #0
-    cmp r0, #0
-    blt 5f
-
-    /* Prove that the first userspace SVC can write through the Debug scheme. */
+.macro DEBUG_WRITE start, finish
     mov r0, #1
-    ldr r1, =entry_message
-    ldr r2, =entry_message_end
+    ldr r1, =\start
+    ldr r2, =\finish
     sub r2, r2, r1
     ldr r7, =0x21000004         /* SYS_WRITE */
     svc #0
     cmp r0, #0
-    blt 6f
+    blt .Lwrite_failed
+.endm
 
-    /*
-     * Allocate a private RW stack from the kernel's anonymous-memory path.
-     * SYS_FMAP treats fd == usize::MAX as an anonymous mapping.
-     * Map is repr(C): offset, size, flags, address (four AArch32 usize words).
-     */
-    ldr r0, =0xffffffff         /* Anonymous mapping sentinel. */
-    ldr r1, =anonymous_stack_map
-    mov r2, #16                 /* sizeof(syscall::Map) on AArch32. */
+.section .text.boot, "ax", %progbits
+.global _start
+.type _start, %function
+_start:
+    /* Find Debug scheme root and install stdout as fd 1. */
+    ldr r0, =0x7fffc000
+    ldr r1, [r0]
+    add r0, r0, #4
+    mov r2, #0
+.Ldebug_find:
+    cmp r2, r1
+    bhs .Lhalt
+    ldrb r3, [r0]
+    cmp r3, #1                  /* GlobalSchemes::Debug */
+    beq .Ldebug_found
+    add r0, r0, #8
+    add r2, r2, #1
+    b .Ldebug_find
+.Ldebug_found:
+    ldr r0, [r0, #4]
+    adr r1, empty_path
+    mov r2, #0
+    ldr r3, =0x00020000         /* O_WRONLY */
+    mov r4, #1
+    ldr r7, =0x101003da         /* SYS_OPENAT_INTO2 */
+    svc #0
+    cmp r0, #0
+    blt .Lhalt
+    DEBUG_WRITE entry_message, entry_message_end
+
+    /* Allocate A's initial userspace stack. */
+    ldr r0, =0xffffffff
+    ldr r1, =bootstrap_stack_map
+    mov r2, #16
     ldr r7, =0x21000384         /* SYS_FMAP */
     svc #0
     cmp r0, #0
-    blt 7f
-
-    /* Enter the newly mapped 64 KiB stack, keeping the ARM EABI 8-byte align. */
+    blt .Lfmap_failed
     add r1, r0, #0x10000
     bic sp, r1, #7
 
-    /* Touch both ends of an 8-byte stack frame to prove the mapping is RW. */
+    /* Verify the initial anonymous mapping is writable. */
     ldr r3, =0xa32f00d1
     ldr r4, =0x51accafe
     push {r3, r4}
@@ -72,191 +73,307 @@ _start:
     bne .Lfmap_stack_failed
     cmp r4, r6
     bne .Lfmap_stack_failed
+    DEBUG_WRITE fmap_message, fmap_message_end
+    DEBUG_WRITE fmap_stack_message, fmap_stack_message_end
 
-    mov r0, #1
-    ldr r1, =fmap_stack_message
-    ldr r2, =fmap_stack_message_end
-    sub r2, r2, r1
-    ldr r7, =0x21000004         /* SYS_WRITE */
-    svc #0
-    cmp r0, #0
-    blt 6f
-
-    /* A second write proves execution continued after SYS_FMAP and stack setup. */
-    mov r0, #1
-    ldr r1, =fmap_message
-    ldr r2, =fmap_message_end
-    sub r2, r2, r1
-    ldr r7, =0x21000004         /* SYS_WRITE */
-    svc #0
-    cmp r0, #0
-    blt 6f
-
-    /*
-     * This image is the initial bootstrap, before the userspace procmgr exists.
-     * Exercise the kernel.proc cur-context control path, not ProcCall::Exit
-     * (which belongs to the later procmgr protocol).
-     */
+    /* Find kernel.proc's root capability. */
     ldr r0, =0x7fffc000
-    ldr r1, [r0]                /* Number of kernel scheme entries. */
-    add r0, r0, #4              /* First KernelSchemeInfo. */
+    ldr r1, [r0]
+    add r0, r0, #4
     mov r2, #0
-
 .Lproc_find:
     cmp r2, r1
     bhs .Lproc_missing
     ldrb r3, [r0]
-    cmp r3, #9                  /* GlobalSchemes::Proc = kernel.proc. */
+    cmp r3, #9                  /* GlobalSchemes::Proc */
     beq .Lproc_found
     add r0, r0, #8
     add r2, r2, #1
     b .Lproc_find
-
 .Lproc_found:
-    ldr r0, [r0, #4]            /* kernel.proc scheme-root capability. */
+    ldr r10, [r0, #4]           /* kernel.proc root capability */
+
+    /* Open A's cur-context handle as fd 2. */
+    mov r0, r10
     ldr r1, =cur_context_path
-    mov r2, #11                 /* strlen("cur-context"). */
-    mov r3, #2                  /* Install the process-control handle as fd 2. */
-    ldr r7, =0x201003dc         /* SYS_DUP_INTO: ProcScheme opens through kdup. */
+    mov r2, #11
+    mov r3, #2
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
     svc #0
     cmp r0, #0
     blt .Lproc_open_failed
 
-    mov r0, #1
-    ldr r1, =proc_open_message
-    ldr r2, =proc_open_message_end
-    sub r2, r2, r1
-    ldr r7, =0x21000004         /* SYS_WRITE */
+    /* Create B; new-context returns a handle bound to the not-yet-started B. */
+    mov r0, r10
+    ldr r1, =new_context_path
+    mov r2, #11
+    mov r3, #3
+    ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
-    blt 6f
+    blt .Lproc_open_failed
+    DEBUG_WRITE proc_open_message, proc_open_message_end
 
-    mov r0, #1
-    ldr r1, =proc_exit_request_message
-    ldr r2, =proc_exit_request_message_end
-    sub r2, r2, r1
-    ldr r7, =0x21000004         /* SYS_WRITE */
-    svc #0
-    cmp r0, #0
-    blt 6f
-
-    /* ContextVerb::ForceKill == usize::MAX; self-exit must not return. */
+    /* Obtain A's address-space handle as fd 4. */
     mov r0, #2
+    ldr r1, =addrspace_path
+    mov r2, #9
+    mov r3, #4
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    /* Map B a separate 64 KiB stack in the shared address space. */
+    ldr r0, =0xffffffff
+    ldr r1, =worker_stack_map
+    mov r2, #16
+    ldr r7, =0x21000384         /* SYS_FMAP */
+    svc #0
+    cmp r0, #0
+    blt .Lfmap_failed
+    add r8, r0, #0x10000
+    bic r8, r8, #7
+    ldr r1, =worker_stack_top
+    str r8, [r1]
+
+    /* Open B's deferred current-addrspace switch handle as fd 5. */
+    mov r0, #3
+    ldr r1, =current_addrspace_path
+    mov r2, #17
+    mov r3, #5
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    /*
+     * Configure B with [A.addrspace fd, B.SP, B.IP]. Closing fd 5 commits
+     * the prepared address-space and register switch.
+     */
+    ldr r1, =worker_addrspace_config
+    mov r2, #4
+    str r2, [r1]
+    ldr r2, =worker_stack_top
+    ldr r2, [r2]
+    str r2, [r1, #4]
+    ldr r2, =worker_entry
+    str r2, [r1, #8]
+    mov r0, #5
+    mov r2, #12
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_config_failed
+    mov r0, #5
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_config_failed
+
+    /* Open and write B's start handle. */
+    mov r0, #3
+    ldr r1, =start_path
+    mov r2, #5
+    mov r3, #6
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #6
+    ldr r1, =start_payload
+    mov r2, #4
+    ldr r7, =0x21000004
+    svc #0
+    cmp r0, #0
+    blt .Lproc_start_failed
+    mov r0, #6
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lproc_start_failed
+
+    /* Wait for B to execute, then require a second counter observation. */
+.Lwait_worker:
+    ldr r0, =worker_counter
+    ldr r1, [r0]
+    cmp r1, #0
+    bne .Lworker_seen
+    ldr r7, =158                /* SYS_YIELD */
+    svc #0
+    b .Lwait_worker
+.Lworker_seen:
+    mov r9, r1
+    mov r8, #0
+.Lprove_progress:
+    ldr r7, =158
+    svc #0
+    ldr r0, =worker_counter
+    ldr r1, [r0]
+    cmp r1, r9
+    bhi .Lworker_progressed
+    add r8, r8, #1
+    cmp r8, #64
+    blo .Lprove_progress
+    b .Lworker_failed
+.Lworker_progressed:
+    mov r9, r1
+    DEBUG_WRITE worker_started_message, worker_started_message_end
+    DEBUG_WRITE worker_progress_message, worker_progress_message_end
+
+    /* Open B's status handle and request non-self ForceKill. */
+    mov r0, #3
+    ldr r1, =status_path
+    mov r2, #6
+    mov r3, #7
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #7
     ldr r1, =force_kill_command
-    mov r2, #4                  /* sizeof(usize) on AArch32. */
-    ldr r7, =0x21000004         /* SYS_WRITE to kernel.proc/cur-context. */
-    svc #0
-
-    /* Any return means the Proc scheme failed to terminate this context. */
-.Lproc_exit_returned:
-    mov r0, #1
-    ldr r1, =proc_exit_returned_message
-    ldr r2, =proc_exit_returned_message_end
-    sub r2, r2, r1
-    ldr r7, =0x21000004         /* SYS_WRITE */
-    svc #0
-    b .Lhalt
-
-.Lfmap_stack_failed:
-    mov r0, #1
-    ldr r1, =fmap_stack_error_message
-    ldr r2, =fmap_stack_error_message_end
-    sub r2, r2, r1
+    mov r2, #4
     ldr r7, =0x21000004
     svc #0
-    b .Lhalt
+    cmp r0, #0
+    blt .Lforcekill_failed
+    DEBUG_WRITE forcekill_requested_message, forcekill_requested_message_end
 
-.Lproc_missing:
-    mov r0, #1
-    ldr r1, =proc_missing_message
-    ldr r2, =proc_missing_message_end
-    sub r2, r2, r1
-    ldr r7, =0x21000004
+    /*
+     * B yields after each increment. Its next SVC after ForceKill exits B.
+     * Permit a final in-flight increment, then demand 64 consecutive yields
+     * with an unchanged counter while A remains alive and executing.
+     */
+    mov r8, #0
+.Lprove_frozen:
+    ldr r7, =158
     svc #0
-    b .Lhalt
+    ldr r0, =worker_counter
+    ldr r1, [r0]
+    cmp r1, r9
+    beq .Lcounter_stable
+    mov r9, r1
+    mov r8, #0
+    b .Lprove_frozen
+.Lcounter_stable:
+    add r8, r8, #1
+    cmp r8, #64
+    blo .Lprove_frozen
+    DEBUG_WRITE counter_frozen_message, counter_frozen_message_end
 
-.Lproc_open_failed:
-    /* Preserve the original negative errno and format it as eight hex digits. */
-    mov r5, r0
-    sub sp, sp, #8
-    mov r6, #0
-.Lproc_errno_hex_loop:
-    mov r4, r5, lsr #28
-    cmp r4, #9
-    addls r4, r4, #48           /* '0'..'9' */
-    addhi r4, r4, #87           /* 'a'..'f' */
-    strb r4, [sp, r6]
-    mov r5, r5, lsl #4
-    add r6, r6, #1
-    cmp r6, #8
-    bne .Lproc_errno_hex_loop
-
-    mov r0, #1
-    ldr r1, =proc_open_error_prefix
-    ldr r2, =proc_open_error_prefix_end
-    sub r2, r2, r1
-    ldr r7, =0x21000004         /* SYS_WRITE */
+    /* Close all remaining ProcScheme handles created by this fixture. */
+    mov r0, #7
+    ldr r7, =0x20000006         /* SYS_CLOSE */
     svc #0
-
-    mov r0, #1
-    mov r1, sp
-    mov r2, #8
-    ldr r7, =0x21000004         /* SYS_WRITE */
+    cmp r0, #0
+    blt .Lclose_failed
+    mov r0, #4
+    ldr r7, =0x20000006
     svc #0
-
-    mov r0, #1
-    ldr r1, =line_end
-    mov r2, #2
-    ldr r7, =0x21000004         /* SYS_WRITE */
+    cmp r0, #0
+    blt .Lclose_failed
+    mov r0, #3
+    ldr r7, =0x20000006
     svc #0
-    b .Lhalt
-
-3:  b .Lhalt                   /* Retained only for the existing early failure paths. */
-
-4:  b .Lhalt                   /* Debug scheme capability was not present. */
-
-5:  mov r0, #1
-    ldr r1, =open_error_message
-    ldr r2, =open_error_message_end
-    sub r2, r2, r1
-    ldr r7, =0x21000004
+    cmp r0, #0
+    blt .Lclose_failed
+    mov r0, #2
+    ldr r7, =0x20000006
     svc #0
-    b .Lhalt
-
-6:  mov r0, #1
-    ldr r1, =write_error_message
-    ldr r2, =write_error_message_end
-    sub r2, r2, r1
-    ldr r7, =0x21000004
-    svc #0
-    b .Lhalt
+    cmp r0, #0
+    blt .Lclose_failed
+    DEBUG_WRITE handles_closed_message, handles_closed_message_end
 
 .Lhalt:
-    b .Lhalt                  /* Report a failure once; never flood the QEMU serial log. */
+    b .Lhalt
 
-7:  mov r0, #1
-    ldr r1, =fmap_error_message
-    ldr r2, =fmap_error_message_end
-    sub r2, r2, r1
-    ldr r7, =0x21000004
-    svc #0
+.Lwrite_failed:
+    b .Lhalt
+.Lfmap_failed:
+    DEBUG_WRITE fmap_error_message, fmap_error_message_end
+    b .Lhalt
+.Lfmap_stack_failed:
+    DEBUG_WRITE fmap_stack_error_message, fmap_stack_error_message_end
+    b .Lhalt
+.Lproc_missing:
+    DEBUG_WRITE proc_missing_message, proc_missing_message_end
+    b .Lhalt
+.Lproc_open_failed:
+    DEBUG_WRITE proc_open_error_message, proc_open_error_message_end
+    b .Lhalt
+.Lproc_config_failed:
+    DEBUG_WRITE proc_config_error_message, proc_config_error_message_end
+    b .Lhalt
+.Lproc_start_failed:
+    DEBUG_WRITE proc_start_error_message, proc_start_error_message_end
+    b .Lhalt
+.Lworker_failed:
+    DEBUG_WRITE worker_failed_message, worker_failed_message_end
+    b .Lhalt
+.Lforcekill_failed:
+    DEBUG_WRITE forcekill_failed_message, forcekill_failed_message_end
+    b .Lhalt
+.Lclose_failed:
+    DEBUG_WRITE close_failed_message, close_failed_message_end
     b .Lhalt
 
 .align 3
-anonymous_stack_map:
-    .word 0                      /* offset */
-    .word 0x00010000             /* size: 64 KiB */
+bootstrap_stack_map:
+    .word 0
+    .word 0x00010000
     .word 0x00060002             /* PROT_READ | PROT_WRITE | MAP_PRIVATE */
-    .word 0                      /* address hint: kernel chooses */
+    .word 0
+worker_stack_map:
+    .word 0
+    .word 0x00010000
+    .word 0x00060002
+    .word 0
 
 .align 2
 empty_path:
     .byte 0
+cur_context_path:
+    .ascii "cur-context"
+new_context_path:
+    .ascii "new-context"
+addrspace_path:
+    .ascii "addrspace"
+current_addrspace_path:
+    .ascii "current-addrspace"
+start_path:
+    .ascii "start"
+status_path:
+    .ascii "status"
+
+.align 2
+force_kill_command:
+    .word 0xffffffff             /* ContextVerb::ForceKill */
+start_payload:
+    .word 1
+worker_addrspace_config:
+    .word 4                      /* A's addrspace descriptor */
+    .word 0                      /* B's stack pointer, filled at runtime */
+    .word 0                      /* B's instruction pointer, filled at runtime */
+worker_stack_top:
+    .word 0
+worker_counter:
+    .word 0
+
+/* B runs in A's shared address space, with its own stack, yielding per update. */
+.align 2
+worker_entry:
+    ldr r4, =worker_counter
+.Lworker_loop:
+    ldr r5, [r4]
+    add r5, r5, #1
+    str r5, [r4]
+    ldr r7, =158                /* SYS_YIELD */
+    svc #0
+    b .Lworker_loop
 
 entry_message:
     .ascii "ARMV7: USERSPACE ENTRY SVC WRITE PASSED\r\n"
 entry_message_end:
-
 fmap_message:
     .ascii "ARMV7: USERSPACE SVC FMAP STACK PASSED\r\n"
 fmap_message_end:
@@ -266,43 +383,47 @@ fmap_stack_message_end:
 fmap_stack_error_message:
     .ascii "ARMV7: USERSPACE FMAP STACK ACCESS FAILED\r\n"
 fmap_stack_error_message_end:
-
-open_error_message:
-    .ascii "ARMV7: USERSPACE DEBUG OPEN FAILED\r\n"
-open_error_message_end:
-
-write_error_message:
-    .ascii "ARMV7: USERSPACE SVC WRITE FAILED\r\n"
-write_error_message_end:
-
 fmap_error_message:
     .ascii "ARMV7: USERSPACE SVC FMAP FAILED\r\n"
 fmap_error_message_end:
-
-cur_context_path:
-    .ascii "cur-context"
-
-.align 2
-force_kill_command:
-    .word 0xffffffff            /* ContextVerb::ForceKill == usize::MAX. */
-
-proc_open_message:
-    .ascii "ARMV7: USERSPACE PROC OPEN PASSED\r\n"
-proc_open_message_end:
-proc_exit_request_message:
-    .ascii "ARMV7: USERSPACE PROC EXIT REQUESTED\r\n"
-proc_exit_request_message_end:
-proc_exit_returned_message:
-    .ascii "ARMV7: USERSPACE PROC EXIT RETURNED\r\n"
-proc_exit_returned_message_end:
 proc_missing_message:
     .ascii "ARMV7: USERSPACE PROC SCHEME MISSING\r\n"
 proc_missing_message_end:
-proc_open_error_prefix:
-    .ascii "ARMV7: USERSPACE PROC OPEN FAILED errno=0x"
-proc_open_error_prefix_end:
-
-line_end:
-    .ascii "\r\n"
+proc_open_error_message:
+    .ascii "ARMV7: USERSPACE PROC OPEN FAILED\r\n"
+proc_open_error_message_end:
+proc_config_error_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT CONFIG FAILED\r\n"
+proc_config_error_message_end:
+proc_start_error_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT START FAILED\r\n"
+proc_start_error_message_end:
+worker_failed_message:
+    .ascii "ARMV7: USERSPACE PROC WORKER DID NOT ADVANCE\r\n"
+worker_failed_message_end:
+forcekill_failed_message:
+    .ascii "ARMV7: USERSPACE PROC FORCEKILL FAILED\r\n"
+forcekill_failed_message_end:
+close_failed_message:
+    .ascii "ARMV7: USERSPACE PROC HANDLE CLOSE FAILED\r\n"
+close_failed_message_end:
+proc_open_message:
+    .ascii "ARMV7: USERSPACE PROC OPEN PASSED\r\n"
+proc_open_message_end:
+worker_started_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT B STARTED\r\n"
+worker_started_message_end:
+worker_progress_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT B COUNTER ADVANCED\r\n"
+worker_progress_message_end:
+forcekill_requested_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT B FORCEKILL REQUESTED\r\n"
+forcekill_requested_message_end:
+counter_frozen_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN\r\n"
+counter_frozen_message_end:
+handles_closed_message:
+    .ascii "ARMV7: USERSPACE PROC HANDLES CLOSED\r\n"
+handles_closed_message_end:
 
 .ltorg
