@@ -3,13 +3,13 @@
 .arm
 
 /*
- * Real two-context ProcScheme acceptance fixture.
+ * Real ProcScheme lifecycle acceptance fixture.
  *
- * Context A creates B through new-context, gives B A's address space plus a
- * separate mapped stack, installs B's PC/SP through current-addrspace, and
- * starts B through start. B increments a shared counter and yields on every
- * iteration. A observes progress, requests non-self ForceKill through B's
- * status handle, and proves the counter freezes while A keeps executing.
+ * Context A creates three sequential B contexts. Each B receives A's address
+ * space, reuses a dedicated mapped stack, advances a shared counter, and is
+ * terminated through a non-self ForceKill. A proves each counter freezes and
+ * each B's resources return to the allocator. Finally A closes every remaining
+ * handle and self-terminates so its address space can be reclaimed as well.
  */
 
 .macro DEBUG_WRITE start, finish
@@ -103,17 +103,6 @@ _start:
     cmp r0, #0
     blt .Lproc_open_failed
 
-    /* Create B; new-context returns a handle bound to the not-yet-started B. */
-    mov r0, r10
-    ldr r1, =new_context_path
-    mov r2, #11
-    mov r3, #3
-    ldr r7, =0x201003dc
-    svc #0
-    cmp r0, #0
-    blt .Lproc_open_failed
-    DEBUG_WRITE proc_open_message, proc_open_message_end
-
     /* Obtain A's address-space handle as fd 4. */
     mov r0, #2
     ldr r1, =addrspace_path
@@ -124,7 +113,7 @@ _start:
     cmp r0, #0
     blt .Lproc_open_failed
 
-    /* Map B a separate 64 KiB stack in the shared address space. */
+    /* Allocate one worker stack and reuse it after each B is fully destroyed. */
     ldr r0, =0xffffffff
     ldr r1, =worker_stack_map
     mov r2, #16
@@ -136,6 +125,21 @@ _start:
     bic r8, r8, #7
     ldr r1, =worker_stack_top
     str r8, [r1]
+    ldr r0, =worker_cycle_count
+    mov r1, #0
+    str r1, [r0]
+
+.Lcreate_worker:
+    /* Create the next B; fd 3 is reused only after the prior B is destroyed. */
+    mov r0, r10
+    ldr r1, =new_context_path
+    mov r2, #11
+    mov r3, #3
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+    DEBUG_WRITE proc_open_message, proc_open_message_end
 
     /* Open B's deferred current-addrspace switch handle as fd 5. */
     mov r0, #3
@@ -313,25 +317,58 @@ _start:
     DEBUG_WRITE closed_handle_rejected_message, closed_handle_rejected_message_end
 
     /*
-     * fd 7 was already closed above and its EBADF behavior verified.
-     * Close only the still-open ProcScheme handles here.
+     * Close B's last owning handle. Its Context and private resources must be
+     * destroyed before the next new-context cycle begins. Keep A's fd 2 and
+     * address-space fd 4 alive throughout the repeated B cycles.
      */
-    mov r0, #4
-    ldr r7, =0x20000006
+    mov r0, #3
+    ldr r7, =0x20000006         /* SYS_CLOSE */
     svc #0
     cmp r0, #0
     blt .Lclose_failed
-    mov r0, #3
-    ldr r7, =0x20000006
+    DEBUG_WRITE worker_ctx_closed_message, worker_ctx_closed_message_end
+
+    ldr r0, =worker_cycle_count
+    ldr r1, [r0]
+    add r1, r1, #1
+    str r1, [r0]
+    cmp r1, #3
+    blo .Lcreate_worker
+
+    /*
+     * A is now the final address-space owner. Open a self-status handle first,
+     * then close the address-space and cur-context handles so exit_context can
+     * take the final Arc and run AddrSpace::into_drop().
+     */
+    mov r0, #2
+    ldr r1, =status_path
+    mov r2, #6
+    mov r3, #9
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    mov r0, #4
+    ldr r7, =0x20000006         /* SYS_CLOSE */
     svc #0
     cmp r0, #0
     blt .Lclose_failed
     mov r0, #2
-    ldr r7, =0x20000006
+    ldr r7, =0x20000006         /* SYS_CLOSE */
     svc #0
     cmp r0, #0
     blt .Lclose_failed
-    DEBUG_WRITE handles_closed_message, handles_closed_message_end
+    DEBUG_WRITE context_a_handles_closed_message, context_a_handles_closed_message_end
+
+    DEBUG_WRITE context_a_forcekill_requested_message, context_a_forcekill_requested_message_end
+    mov r0, #9
+    ldr r1, =force_kill_command
+    mov r2, #4
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    /* Self ForceKill must never return to this userspace instruction. */
+    DEBUG_WRITE self_forcekill_returned_message, self_forcekill_returned_message_end
 
 .Lhalt:
     b .Lhalt
@@ -418,6 +455,8 @@ worker_stack_top:
     .word 0
 worker_counter:
     .word 0
+worker_cycle_count:
+    .word 0
 
 /* B runs in A's shared address space, with its own stack, yielding per update. */
 .align 2
@@ -500,8 +539,17 @@ dead_stop_unexpected_message_end:
 closed_handle_unexpected_message:
     .ascii "ARMV7: CLOSED PROC HANDLE UNEXPECTEDLY WORKED\r\n"
 closed_handle_unexpected_message_end:
-handles_closed_message:
-    .ascii "ARMV7: USERSPACE PROC HANDLES CLOSED\r\n"
-handles_closed_message_end:
+worker_ctx_closed_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT B HANDLES CLOSED\r\n"
+worker_ctx_closed_message_end:
+context_a_handles_closed_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT A HANDLES CLOSED\r\n"
+context_a_handles_closed_message_end:
+context_a_forcekill_requested_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL REQUESTED\r\n"
+context_a_forcekill_requested_message_end:
+self_forcekill_returned_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL RETURNED\r\n"
+self_forcekill_returned_message_end:
 
 .ltorg
