@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# End-to-end ARMv7 test:
-# production bootloader -> RedoxFS -> real kernel -> userspace -> ProcScheme
-# new-context -> address-space/stack setup -> worker start -> non-self ForceKill.
-# Context B shares A's address space but has its own mapped stack and register state.
+# End-to-end ARMv7 lifecycle test:
+# production bootloader -> RedoxFS -> real kernel -> userspace -> ProcScheme.
+# Three B contexts share A's address space and are reclaimed independently;
+# A then self-terminates to prove final address-space and page reclamation.
 
 : "${KERNEL_ELF:?Set KERNEL_ELF to the linked ARMv7 kernel.elf}"
 : "${BOOTLOADER_ELF:?Set BOOTLOADER_ELF to the production ARMv7 loader ELF}"
@@ -115,13 +115,15 @@ required_markers=(
     "ARMV7: USERSPACE PROC CONTEXT B COUNTER ADVANCED"
     "ARMV7: USERSPACE PROC CONTEXT B FORCEKILL REQUESTED"
     "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
-    "ARMV7: USERSPACE PROC HANDLES CLOSED"
-    "ARMV7: CONTEXT ADDRESS SPACE OBSERVER ARMED id=3 present=true"
-    "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=3"
-    "ARMV7: CONTEXT FIELDS RELEASED id=3"
-    "ARMV7: USERSPACE CONTEXT STATUS DEAD"
-    "ARMV7: USERSPACE CONTEXT REMOVED FROM SCHEDULER REGISTRY"
-    "ARMV7: SCHEDULER SWITCHED AWAY FROM DEAD USER CONTEXT"
+    "ARMV7: USERSPACE PROC CONTEXT B HANDLES CLOSED"
+    "ARMV7: USERSPACE PROC CONTEXT A HANDLES CLOSED"
+    "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL REQUESTED"
+    "ARMV7: ADDRESS SPACE FINAL OWNER RELEASED; GRANTS CLEANED"
+    "ARMV7: ADDRESS SPACE PAGE TABLE RETURNED TO ALLOCATOR"
+    "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=2 remaining_strong_refs=0 FINAL"
+    "ARMV7: CONTEXT FIELDS RELEASED id=2"
+    "ARMV7: CONTEXT RECLAIM SNAPSHOT BEFORE id=2"
+    "ARMV7: CONTEXT RECLAIM SNAPSHOT AFTER id=2"
 )
 
 failure_markers=(
@@ -136,6 +138,7 @@ failure_markers=(
     "ARMV7: USERSPACE PROC WORKER DID NOT ADVANCE"
     "ARMV7: USERSPACE PROC FORCEKILL FAILED"
     "ARMV7: USERSPACE PROC HANDLE CLOSE FAILED"
+    "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL RETURNED"
     "KERNEL PANIC"
     "Unhandled ARMv7 data abort"
 )
@@ -154,33 +157,96 @@ for marker in "${failure_markers[@]}"; do
     fi
 done
 
-# Presence alone is insufficient: prove the lifecycle happened in causal order.
-ordered_markers=(
-    "ARMV7: USERSPACE PROC OPEN PASSED"
-    "ARMV7: USERSPACE PROC CONTEXT B STARTED"
-    "ARMV7: USERSPACE PROC CONTEXT B COUNTER ADVANCED"
-    "ARMV7: USERSPACE PROC CONTEXT B FORCEKILL REQUESTED"
-    "ARMV7: USERSPACE CONTEXT STATUS DEAD"
-    "ARMV7: USERSPACE CONTEXT REMOVED FROM SCHEDULER REGISTRY"
-    "ARMV7: SCHEDULER SWITCHED AWAY FROM DEAD USER CONTEXT"
-    "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
-    # Closing the last handle for B destroys its Context immediately.
-    # B shares A's address space, so the observer must report the two remaining
-    # owners rather than claim that the shared address space itself was freed.
-    "ARMV7: FRAME PAGES RETURNED TO ALLOCATOR"
-    "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=3 remaining_strong_refs=2"
-    "ARMV7: CONTEXT FIELDS RELEASED id=3"
-    "ARMV7: USERSPACE PROC HANDLES CLOSED"
-)
-previous_line=0
-for marker in "${ordered_markers[@]}"; do
+count_at_least() {
+    local marker="$1"
+    local expected="$2"
+    local actual
+    actual="$(grep -Fc "$marker" "$QEMU_LOG" || true)"
+    if [[ "$actual" -lt "$expected" ]]; then
+        echo "ERROR: expected at least $expected occurrences of '$marker', found $actual" >&2
+        exit 1
+    fi
+}
+
+snapshot_value() {
+    local context_id="$1"
+    local phase="$2"
+    local field="$3"
+    local line value
+    line="$(grep -F "ARMV7: CONTEXT RECLAIM SNAPSHOT $phase id=$context_id " "$QEMU_LOG" | tail -n 1 || true)"
+    value="$(sed -n "s/.*$field=\\([0-9][0-9]*\\).*/\\1/p" <<<"$line")"
+    if [[ -z "$value" ]]; then
+        echo "ERROR: missing $field in $phase allocator snapshot for context $context_id" >&2
+        exit 1
+    fi
+    printf '%s' "$value"
+}
+
+assert_reclaimed_pages() {
+    local context_id="$1"
+    local before_free after_free before_used after_used
+    before_free="$(snapshot_value "$context_id" BEFORE free_frames)"
+    after_free="$(snapshot_value "$context_id" AFTER free_frames)"
+    before_used="$(snapshot_value "$context_id" BEFORE used_frames)"
+    after_used="$(snapshot_value "$context_id" AFTER used_frames)"
+    if [[ "$after_free" -le "$before_free" || "$after_used" -ge "$before_used" ]]; then
+        echo "ERROR: allocator did not reclaim pages for context $context_id: free $before_free->$after_free, used $before_used->$after_used" >&2
+        exit 1
+    fi
+    echo "Allocator reclamation verified for context $context_id: free_frames $before_free->$after_free; used_frames $before_used->$after_used"
+}
+
+require_next() {
+    local marker="$1"
+    local line
     line="$(awk -v marker="$marker" -v previous_line="$previous_line" \
         'NR > previous_line && index($0, marker) { print NR; exit }' "$QEMU_LOG")"
     if [[ -z "$line" || "$line" -le "$previous_line" ]]; then
-        echo "ERROR: ForceKill lifecycle marker is missing or out of order: $marker" >&2
+        echo "ERROR: lifecycle marker missing or out of order after line $previous_line: $marker" >&2
         exit 1
     fi
     previous_line="$line"
+}
+
+# Three independent create -> start -> non-self kill -> close cycles. The
+# address-space observer must see A (plus fd 4) still owning the shared space.
+previous_line=0
+for context_id in 3 4 5; do
+    require_next "ARMV7: USERSPACE PROC CONTEXT B STARTED"
+    require_next "ARMV7: USERSPACE PROC CONTEXT B COUNTER ADVANCED"
+    require_next "ARMV7: USERSPACE PROC CONTEXT B FORCEKILL REQUESTED"
+    require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT BEFORE id=$context_id"
+    require_next "ARMV7: USERSPACE CONTEXT STATUS DEAD id=$context_id"
+    require_next "ARMV7: USERSPACE CONTEXT REMOVED FROM SCHEDULER REGISTRY id=$context_id"
+    require_next "ARMV7: SCHEDULER SWITCHED AWAY FROM DEAD USER CONTEXT id=$context_id"
+    require_next "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
+    require_next "ARMV7: FRAME PAGES RETURNED TO ALLOCATOR"
+    require_next "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=$context_id remaining_strong_refs=2"
+    require_next "ARMV7: CONTEXT FIELDS RELEASED id=$context_id"
+    require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT AFTER id=$context_id"
+    require_next "ARMV7: USERSPACE PROC CONTEXT B HANDLES CLOSED"
+    count_at_least "ARMV7: CONTEXT ADDRESS SPACE OBSERVER ARMED id=$context_id present=true" 1
+    assert_reclaimed_pages "$context_id"
 done
 
-echo "PASS: production ARMv7 handoff created and started a second userspace context through ProcScheme, observed its shared counter advance, requested non-self ForceKill, proved the counter frozen while the requester continued, observed B\047s Context destruction and release of its address-space Arc while A retained the shared address space, closed all fixture handles, and observed physical pages returned to the buddy allocator."
+# A is the final owner. Its self-ForceKill must clean grants, return the
+# page-table frame and userspace pages, then destroy its Context.
+require_next "ARMV7: USERSPACE PROC CONTEXT A HANDLES CLOSED"
+require_next "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL REQUESTED"
+require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT BEFORE id=2"
+require_next "ARMV7: ADDRESS SPACE FINAL OWNER RELEASED; GRANTS CLEANED"
+require_next "ARMV7: FRAME PAGES RETURNED TO ALLOCATOR"
+require_next "ARMV7: ADDRESS SPACE PAGE TABLE RETURNED TO ALLOCATOR"
+require_next "ARMV7: USERSPACE CONTEXT STATUS DEAD id=2"
+require_next "ARMV7: USERSPACE CONTEXT REMOVED FROM SCHEDULER REGISTRY id=2"
+require_next "ARMV7: SCHEDULER SWITCHED AWAY FROM DEAD USER CONTEXT id=2"
+require_next "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=2 remaining_strong_refs=0 FINAL"
+require_next "ARMV7: CONTEXT FIELDS RELEASED id=2"
+require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT AFTER id=2"
+assert_reclaimed_pages 2
+
+count_at_least "ARMV7: USERSPACE PROC CONTEXT B STARTED" 3
+count_at_least "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN" 3
+count_at_least "ARMV7: USERSPACE PROC CONTEXT B HANDLES CLOSED" 3
+
+echo "PASS: three B create/start/kill/close cycles reclaimed their Context resources without destroying A's shared address space; A then self-terminated, released the final address-space owner, returned the page table and user pages, and passed before/after physical allocator accounting."
