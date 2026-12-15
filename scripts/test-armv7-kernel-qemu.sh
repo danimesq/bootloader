@@ -249,4 +249,4 @@ count_at_least "ARMV7: USERSPACE PROC CONTEXT B STARTED" 3
 count_at_least "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN" 3
 count_at_least "ARMV7: USERSPACE PROC CONTEXT B HANDLES CLOSED" 3
 
-echo "PASS: three B create/start/kill/close cycles reclaimed their Context resources without destroying A's shared address space; A then exited through an unhandled user-mode fault, released the final address-space owner, returned the page table and user pages, and passed before/after physical allocator accounting."
+echo "PASS: three B create/start/kill/close cycles reclaimed their Context resources without destroying A's shared address space; A then self-ForceKilled, released the final address-space owner, destroyed its Context, returned the page table and user pages, and passed before/after physical allocator accounting."
