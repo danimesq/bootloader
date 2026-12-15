@@ -2,10 +2,9 @@
 set -euo pipefail
 
 # End-to-end ARMv7 test:
-# production bootloader -> RedoxFS -> real kernel -> User mode -> SVC write
-# -> anonymous SYS_FMAP -> mapped userspace stack -> another SVC write.
-# The tiny test executable is not the production Redox bootstrap. The initial
-# kernel-started context has no userspace stack, so it must map one itself.
+# production bootloader -> RedoxFS -> real kernel -> userspace -> ProcScheme
+# new-context -> address-space/stack setup -> worker start -> non-self ForceKill.
+# Context B shares A's address space but has its own mapped stack and register state.
 
 : "${KERNEL_ELF:?Set KERNEL_ELF to the linked ARMv7 kernel.elf}"
 : "${BOOTLOADER_ELF:?Set BOOTLOADER_ELF to the production ARMv7 loader ELF}"
@@ -42,9 +41,8 @@ initfs_source="$work_dir/initfs-source"
 mkdir -p "$root/usr/lib/boot" "$initfs_source"
 cp "$KERNEL_ELF" "$root/usr/lib/boot/kernel"
 
-# Build a tiny static ARM ELF that opens the kernel's debug: capability,
-# writes through SYS_WRITE, maps a 64 KiB anonymous RW stack with SYS_FMAP, and
-# writes again after switching SP to that mapping.
+# Build a tiny static ARM ELF that exercises two real userspace contexts and
+# the complete ProcScheme handle lifecycle, including non-self ForceKill.
 "$ARM_AS" -march=armv7-a -o "$work_dir/userspace-smoke.o" \
     tests/armv7-userspace-smoke.S
 "$ARM_LD" -T tests/armv7-userspace-smoke.ld \
@@ -113,7 +111,11 @@ required_markers=(
     "ARMV7: USERSPACE SVC FMAP STACK PASSED"
     "ARMV7: USERSPACE FMAP STACK ACCESS PASSED"
     "ARMV7: USERSPACE PROC OPEN PASSED"
-    "ARMV7: USERSPACE PROC EXIT REQUESTED"
+    "ARMV7: USERSPACE PROC CONTEXT B STARTED"
+    "ARMV7: USERSPACE PROC CONTEXT B COUNTER ADVANCED"
+    "ARMV7: USERSPACE PROC CONTEXT B FORCEKILL REQUESTED"
+    "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
+    "ARMV7: USERSPACE PROC HANDLES CLOSED"
     "ARMV7: USERSPACE CONTEXT STATUS DEAD"
     "ARMV7: USERSPACE CONTEXT REMOVED FROM SCHEDULER REGISTRY"
     "ARMV7: SCHEDULER SWITCHED AWAY FROM DEAD USER CONTEXT"
@@ -126,7 +128,11 @@ failure_markers=(
     "ARMV7: USERSPACE FMAP STACK ACCESS FAILED"
     "ARMV7: USERSPACE PROC SCHEME MISSING"
     "ARMV7: USERSPACE PROC OPEN FAILED"
-    "ARMV7: USERSPACE PROC EXIT RETURNED"
+    "ARMV7: USERSPACE PROC CONTEXT CONFIG FAILED"
+    "ARMV7: USERSPACE PROC CONTEXT START FAILED"
+    "ARMV7: USERSPACE PROC WORKER DID NOT ADVANCE"
+    "ARMV7: USERSPACE PROC FORCEKILL FAILED"
+    "ARMV7: USERSPACE PROC HANDLE CLOSE FAILED"
     "KERNEL PANIC"
     "Unhandled ARMv7 data abort"
 )
@@ -145,4 +151,4 @@ for marker in "${failure_markers[@]}"; do
     fi
 done
 
-echo "PASS: production ARMv7 handoff reached User mode, completed SYS_WRITE and SYS_FMAP, verified the RW userspace stack, marked the ForceKill context Dead, removed it from the scheduler registry, and switched the scheduler to a distinct context without returning to userspace."
+echo "PASS: production ARMv7 handoff created and started a second userspace context through ProcScheme, observed its shared counter advance, requested non-self ForceKill, proved the counter frozen while the requester continued, closed all fixture handles, and observed kernel Dead/registry-removal/scheduler-switch markers."
