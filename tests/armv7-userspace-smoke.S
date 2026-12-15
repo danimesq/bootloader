@@ -73,7 +73,91 @@ _start:
     cmp r0, #0
     blt 6f
 
-3:  b 3b                       /* Keep this initial bootstrap context alive. */
+    /*
+     * This image is the initial bootstrap, before the userspace procmgr exists.
+     * Exercise the kernel.proc cur-context control path, not ProcCall::Exit
+     * (which belongs to the later procmgr protocol).
+     */
+    ldr r0, =0x7fffc000
+    ldr r1, [r0]                /* Number of kernel scheme entries. */
+    add r0, r0, #4              /* First KernelSchemeInfo. */
+    mov r2, #0
+
+.Lproc_find:
+    cmp r2, r1
+    bhs .Lproc_missing
+    ldrb r3, [r0]
+    cmp r3, #9                  /* GlobalSchemes::Proc = kernel.proc. */
+    beq .Lproc_found
+    add r0, r0, #8
+    add r2, r2, #1
+    b .Lproc_find
+
+.Lproc_found:
+    ldr r0, [r0, #4]            /* kernel.proc scheme-root capability. */
+    ldr r1, =cur_context_path
+    mov r2, #11                 /* strlen("cur-context"). */
+    ldr r3, =0x00020000         /* O_WRONLY */
+    mov r4, #2                  /* Install the process-control handle as fd 2. */
+    ldr r7, =0x101003da         /* SYS_OPENAT_INTO2 */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    mov r0, #1
+    ldr r1, =proc_open_message
+    ldr r2, =proc_open_message_end
+    sub r2, r2, r1
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmp r0, #0
+    blt 6f
+
+    mov r0, #1
+    ldr r1, =proc_exit_request_message
+    ldr r2, =proc_exit_request_message_end
+    sub r2, r2, r1
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmp r0, #0
+    blt 6f
+
+    /* ContextVerb::ForceKill == usize::MAX; self-exit must not return. */
+    mov r0, #2
+    ldr r1, =force_kill_command
+    mov r2, #4                  /* sizeof(usize) on AArch32. */
+    ldr r7, =0x21000004         /* SYS_WRITE to kernel.proc/cur-context. */
+    svc #0
+
+    /* Any return means the Proc scheme failed to terminate this context. */
+.Lproc_exit_returned:
+    mov r0, #1
+    ldr r1, =proc_exit_returned_message
+    ldr r2, =proc_exit_returned_message_end
+    sub r2, r2, r1
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    b .Lproc_exit_returned
+
+.Lproc_missing:
+    mov r0, #1
+    ldr r1, =proc_missing_message
+    ldr r2, =proc_missing_message_end
+    sub r2, r2, r1
+    ldr r7, =0x21000004
+    svc #0
+    b .Lproc_missing
+
+.Lproc_open_failed:
+    mov r0, #1
+    ldr r1, =proc_open_error_message
+    ldr r2, =proc_open_error_message_end
+    sub r2, r2, r1
+    ldr r7, =0x21000004
+    svc #0
+    b .Lproc_open_failed
+
+3:  b 3b                       /* Retained only for the existing early failure paths. */
 
 4:  b 4b                       /* Debug scheme capability was not present. */
 
@@ -131,5 +215,28 @@ write_error_message_end:
 fmap_error_message:
     .ascii "ARMV7: USERSPACE SVC FMAP FAILED\r\n"
 fmap_error_message_end:
+
+cur_context_path:
+    .ascii "cur-context"
+
+.align 2
+force_kill_command:
+    .word 0xffffffff            /* ContextVerb::ForceKill == usize::MAX. */
+
+proc_open_message:
+    .ascii "ARMV7: USERSPACE PROC OPEN PASSED\r\n"
+proc_open_message_end:
+proc_exit_request_message:
+    .ascii "ARMV7: USERSPACE PROC EXIT REQUESTED\r\n"
+proc_exit_request_message_end:
+proc_exit_returned_message:
+    .ascii "ARMV7: USERSPACE PROC EXIT RETURNED\r\n"
+proc_exit_returned_message_end:
+proc_missing_message:
+    .ascii "ARMV7: USERSPACE PROC SCHEME MISSING\r\n"
+proc_missing_message_end:
+proc_open_error_message:
+    .ascii "ARMV7: USERSPACE PROC OPEN FAILED\r\n"
+proc_open_error_message_end:
 
 .ltorg
