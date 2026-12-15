@@ -1,0 +1,161 @@
+name: Bootloader ABI, ARMv7 preflight, FDT and memory-map checks
+
+on:
+  push:
+    branches: [armv7-kernel-handoff-abi]
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "Makefile"
+      - "mk/**"
+      - "linker/**"
+      - "src/**"
+      - "asm/**"
+      - "targets/**"
+      - "docs/**"
+      - ".github/workflows/bootloader-abi-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    name: Rust formatting
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install pinned Rust components
+        run: rustup component add rustfmt
+      - name: Check formatting
+        run: cargo fmt -- --check
+
+  uefi:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-uefi
+          - aarch64-unknown-uefi
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install Rust source
+        run: rustup component add rust-src
+      - name: Build the bootloader
+        run: make TARGET=${{ matrix.target }} all
+
+  armv7-preflight:
+    name: ARMv7 handoff preflight tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Run host-side handoff tests
+        run: cargo test --locked --lib
+
+  armv7-entry-shim:
+    name: AArch32 entry, FDT and memory map on QEMU Cortex-A7
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install pinned Rust components
+        run: rustup component add rust-src
+      - name: Install QEMU ARM system emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes qemu-system-arm
+      - name: Build the standalone AArch32 ELF
+        run: make TARGET=armv7a-none-eabi all
+      - name: Execute entry/FDT/memory-map smoke and require serial markers
+        run: make TARGET=armv7a-none-eabi qemu-smoke
+      - name: Preserve the QEMU serial log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: armv7-entry-shim-serial
+          path: build/armv7-entry-shim.log
+          if-no-files-found: ignore
+
+
+  armv7-production-build:
+    name: Build the production ARMv7 loader
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install pinned Rust components
+        run: rustup component add rust-src
+      - name: Build the production AArch32 loader
+        run: make TARGET=armv7a-none-eabi production-loader
+      - name: Preserve the production ELF
+        uses: actions/upload-artifact@v4
+        with:
+          name: armv7-production-loader
+          path: build/armv7-production-loader.elf
+
+  armv7-full-kernel-qemu:
+    name: Production handoff reaches first ARMv7 userspace syscall
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out the bootloader PR
+        uses: actions/checkout@v4
+      - name: Check out the paired M3 kernel branch
+        uses: actions/checkout@v4
+        with:
+          repository: danimesq/kernel
+          # Pin the paired kernel revision for reproducible ABI/QEMU evidence.
+          ref: ba95112917a539d415fb567b7384039a191ce9bf
+          path: kernel
+      - name: Install pinned Rust components
+        run: rustup component add rust-src --toolchain nightly-2026-05-24
+      - name: Check out the pinned initfs image builder
+        uses: actions/checkout@v4
+        with:
+          repository: danimesq/base
+          ref: 2fc0fb4fa9c729d24d9c4e7217b2c2aebb3b30e4
+          path: base
+      - name: Build the official initfs archive tool
+        run: cargo build --locked --manifest-path base/initfs/tools/Cargo.toml --release --bin redox-initfs-ar
+      - name: Build the real ARMv7 kernel ELF
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+          mkdir -p build/armv7
+          cargo rustc --bin kernel --manifest-path Cargo.toml --target armv7a-none-eabi --release -Z build-std=core,alloc -Zbuild-std-features=compiler-builtins-mem --features=armv7-forcekill-probe -- -C link-arg=-T -C link-arg=linkers/armv7.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 --emit link=build/armv7/kernel.elf
+      - name: Build the production ARMv7 bootloader
+        run: make TARGET=armv7a-none-eabi production-loader
+      - name: Install RedoxFS native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes pkg-config libfuse3-dev
+      - name: Install RedoxFS 0.8 tooling matching the bootloader dependency
+        run: cargo install redoxfs --version 0.8.0 --locked --no-default-features --features std,log --bin redoxfs-ar
+      - name: Install QEMU and ARM bare-metal build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes qemu-system-arm binutils-arm-none-eabi
+      - name: Boot the production loader and require the first userspace syscall
+        env:
+          KERNEL_ELF: ${{ github.workspace }}/kernel/build/armv7/kernel.elf
+          BOOTLOADER_ELF: ${{ github.workspace }}/build/armv7-production-loader.elf
+          QEMU_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu.log
+          QEMU_TRACE_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu-trace.log
+          INITFS_ARCHIVER: ${{ github.workspace }}/base/target/release/redox-initfs-ar
+        run: bash scripts/test-armv7-kernel-qemu.sh
+      - name: Preserve full-kernel QEMU evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: armv7-full-kernel-qemu-evidence
+          path: |
+            build/armv7-kernel-qemu.log
+            build/armv7-kernel-qemu-trace.log
+          if-no-files-found: warn

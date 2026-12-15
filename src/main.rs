@@ -1,7 +1,15 @@
 #![no_std]
-#![cfg_attr(any(target_arch = "riscv64", target_os = "uefi"), no_main)]
+#![cfg_attr(
+    any(target_arch = "arm", target_arch = "riscv64", target_os = "uefi"),
+    no_main
+)]
 
 extern crate alloc;
+
+// The no_std crate uses the standard test harness only for host-side tests.
+#[cfg(test)]
+#[macro_use]
+extern crate std;
 
 #[cfg(any(target_arch = "riscv64", target_os = "uefi"))]
 #[macro_use]
@@ -18,23 +26,169 @@ use redoxfs::{Disk, Node, TreeData};
 use self::arch::{paging_create, paging_framebuffer};
 use self::os::{Os, OsHwDesc, OsKey, OsMemoryEntry, OsMemoryKind, OsVideoMode};
 
+mod memory_abi;
+
 #[macro_use]
 mod os;
 
 mod arch;
+#[cfg(target_arch = "arm")]
+mod armv7;
+#[cfg(any(target_arch = "arm", test))]
+mod armv7_elf;
+#[cfg(target_arch = "arm")]
+mod armv7_handoff;
+#[cfg(any(target_arch = "arm", test))]
+mod armv7_lpae;
+#[cfg(any(target_arch = "arm", test))]
+mod armv7_memory;
+#[cfg(any(target_arch = "arm", test))]
+mod armv7_ramdisk;
+#[cfg(any(target_arch = "arm", test))]
+mod armv7_virtio;
 mod editor;
+#[cfg(any(target_arch = "arm", test))]
+mod fdt;
 mod logger;
 mod serial_16550;
+
+#[cfg(all(target_arch = "arm", not(feature = "armv7-h3")))]
+core::arch::global_asm!(include_str!("../asm/armv7/production-entry.S"));
+
+#[cfg(all(target_arch = "arm", feature = "armv7-h3"))]
+core::arch::global_asm!(include_str!("../asm/armv7/production-entry-h3.S"));
+
+#[cfg(target_arch = "arm")]
+unsafe extern "C" {
+    static __boot_stack_guard: u32;
+}
+
+/// Check the canary below the downward-growing ARMv7 SVC stack.
+fn check_armv7_boot_stack_guard(stage: &str) {
+    #[cfg(target_arch = "arm")]
+    {
+        const EXPECTED: [u32; 4] = [0xA55A_A55A, 0x5AA5_5AA5, 0xC33C_C33C, 0x3CC3_3CC3];
+        let guard = ptr::addr_of!(__boot_stack_guard);
+        let observed = unsafe {
+            [
+                ptr::read_volatile(guard),
+                ptr::read_volatile(guard.add(1)),
+                ptr::read_volatile(guard.add(2)),
+                ptr::read_volatile(guard.add(3)),
+            ]
+        };
+        let intact = observed == EXPECTED;
+        println!(
+            "ARMV7: BOOT STACK GUARD stage={} intact={} words={:08X} {:08X} {:08X} {:08X}",
+            stage, intact, observed[0], observed[1], observed[2], observed[3]
+        );
+        if !intact {
+            panic!("ARMv7 production SVC stack overflowed or its guard was corrupted");
+        }
+    }
+    #[cfg(not(target_arch = "arm"))]
+    {
+        let _ = stage;
+    }
+}
+
+#[cfg(all(target_arch = "arm", not(feature = "armv7-h3")))]
+#[unsafe(no_mangle)]
+pub extern "C" fn armv7_production_rust_entry(fdt_argument: u32) -> ! {
+    check_armv7_boot_stack_guard("rust-entry");
+    os::armv7::boot(fdt_argument)
+}
+
+/// Parse a hexadecimal U-Boot bootelf argument without allocating or relying
+/// on UTF-8. U-Boot passes arguments as NUL-terminated strings in argv.
+#[cfg(all(target_arch = "arm", feature = "armv7-h3"))]
+fn parse_h3_hex_argument(
+    argc: i32,
+    argv: *const *const u8,
+    index: usize,
+) -> Result<u64, &'static str> {
+    if argc <= index as i32 || argv.is_null() {
+        return Err("missing U-Boot bootelf argument");
+    }
+    let mut cursor = unsafe { *argv.add(index) };
+    if cursor.is_null() {
+        return Err("null U-Boot bootelf argument");
+    }
+
+    let mut value = 0u64;
+    let mut digits = 0usize;
+    if unsafe { *cursor } == b'0' && unsafe { *cursor.add(1) } == b'x' {
+        cursor = unsafe { cursor.add(2) };
+    }
+    loop {
+        let byte = unsafe { *cursor };
+        if byte == 0 {
+            break;
+        }
+        let digit = match byte {
+            b'0'..=b'9' => u64::from(byte - b'0'),
+            b'a'..=b'f' => u64::from(byte - b'a' + 10),
+            b'A'..=b'F' => u64::from(byte - b'A' + 10),
+            _ => return Err("U-Boot bootelf arguments must be hexadecimal"),
+        };
+        value = value
+            .checked_mul(16)
+            .and_then(|value| value.checked_add(digit))
+            .ok_or("U-Boot bootelf argument overflow")?;
+        digits += 1;
+        cursor = unsafe { cursor.add(1) };
+    }
+    if digits == 0 {
+        return Err("empty U-Boot bootelf argument");
+    }
+    Ok(value)
+}
+
+/// U-Boot bootelf invokes an AArch32 ELF entry using main(argc, argv).
+/// argv[0] = RAM-backed RedoxFS base, argv[1] = byte length,
+/// argv[2] = U-Boot control FDT physical address.
+#[cfg(all(target_arch = "arm", feature = "armv7-h3"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn armv7_h3_production_rust_entry(argc: i32, argv: *const *const u8) -> ! {
+    // Select the H3 console before the stack-guard check emits its first log.
+    // Otherwise the shared print path still targets QEMU virt's unmapped PL011.
+    os::armv7::set_h3_platform();
+    os::armv7::console_initialize();
+    check_armv7_boot_stack_guard("h3-rust-entry");
+    let parsed = (|| {
+        let disk_base = parse_h3_hex_argument(argc, argv, 0)?;
+        let disk_size = parse_h3_hex_argument(argc, argv, 1)?;
+        let fdt_base = parse_h3_hex_argument(argc, argv, 2)?;
+        let fdt_base =
+            u32::try_from(fdt_base).map_err(|_| "U-Boot FDT address does not fit AArch32")?;
+        Ok::<_, &'static str>((disk_base, disk_size, fdt_base))
+    })();
+
+    match parsed {
+        Ok((disk_base, disk_size, fdt_base)) => os::armv7::boot_h3(fdt_base, disk_base, disk_size),
+        Err(error) => {
+            os::armv7::set_h3_platform();
+            os::armv7::console_initialize();
+            println!("ARMV7: H3 BOOT ARGUMENT ERROR: {}", error);
+            loop {
+                unsafe {
+                    core::arch::asm!("wfi", options(nomem, nostack, preserves_flags));
+                }
+            }
+        }
+    }
+}
 
 const KIBI: usize = 1024;
 const MIBI: usize = KIBI * KIBI;
 
-//TODO: allocate this in a more reasonable manner
-static mut AREAS: [OsMemoryEntry; 1024] = [OsMemoryEntry {
+// TODO: allocate this in a more reasonable manner.
+const AREAS_CAPACITY: usize = 1024;
+static mut AREAS: [OsMemoryEntry; AREAS_CAPACITY] = [OsMemoryEntry {
     base: 0,
     size: 0,
     kind: OsMemoryKind::Null,
-}; 1024];
+}; AREAS_CAPACITY];
 static mut AREAS_LEN: usize = 0;
 
 pub fn area_add(area: OsMemoryEntry) {
@@ -73,6 +227,38 @@ pub fn areas_clear() {
     }
 }
 
+/// Replace the production AREAS table with the validated ARMv7 FDT map.
+///
+/// The platform backend must pass a retained FDT copy and reservations for
+/// every loader-owned allocation. AREAS itself lives inside the loader image,
+/// so the image reservation must cover this table through kernel handoff.
+#[cfg(any(target_arch = "arm", test))]
+pub(crate) fn install_armv7_memory_map(
+    fdt_bytes: &[u8],
+    fdt_physical_base: u64,
+    platform_reservations: &[fdt::PhysicalRange],
+) -> Result<armv7_memory::MemoryMapSummary, armv7_memory::FdtMemoryMapError> {
+    areas_clear();
+
+    let areas_pointer = unsafe { ptr::addr_of_mut!(AREAS).cast::<OsMemoryEntry>() };
+    let areas = unsafe { slice::from_raw_parts_mut(areas_pointer, AREAS_CAPACITY) };
+    let summary = match armv7_memory::build_from_fdt(
+        fdt_bytes,
+        fdt_physical_base,
+        platform_reservations,
+        areas,
+    ) {
+        Ok(summary) => summary,
+        Err(error) => return Err(error),
+    };
+
+    // KernelArgs describes only initialized records, not the reserved capacity.
+    unsafe {
+        AREAS_LEN = summary.entries;
+    }
+    Ok(summary)
+}
+
 pub static mut KERNEL_64BIT: bool = false;
 
 pub static mut LIVE_OPT: Option<(u64, &'static [u8])> = None;
@@ -96,6 +282,10 @@ impl<'a> Write for SliceWriter<'a> {
     }
 }
 
+/// Cross-architecture hand-off data passed to the kernel entry point.
+///
+/// All address/size pairs describe physical memory regions. The hardware
+/// description is an ACPI RSDP on x86 and a device tree blob on ARM.
 #[allow(dead_code)]
 #[derive(Debug)]
 #[repr(C, packed(8))]
@@ -106,22 +296,33 @@ pub struct KernelArgs {
     stack_size: u64,
     env_base: u64,
     env_size: u64,
-
-    /// The base pointer to the saved RSDP.
-    ///
-    /// This field can be NULL, and if so, the system has not booted with UEFI or in some other way
-    /// retrieved the RSDPs. The kernel or a userspace driver will thus try searching the BIOS
-    /// memory instead. On UEFI systems, searching is not guaranteed to actually work though.
-    acpi_rsdp_base: u64,
-    /// The size of the RSDP region.
-    acpi_rsdp_size: u64,
-
+    hwdesc_base: u64,
+    hwdesc_size: u64,
     areas_base: u64,
     areas_size: u64,
-
     bootstrap_base: u64,
     bootstrap_size: u64,
 }
+
+// Keep in sync with startup::KernelArgs in redox-os/kernel. ARMv7 consumes
+// this exact 96-byte layout with the hardware-description pair pointing to
+// its FDT rather than an ACPI RSDP.
+const _: () = {
+    assert!(core::mem::size_of::<KernelArgs>() == 96);
+    assert!(core::mem::align_of::<KernelArgs>() == 8);
+    assert!(core::mem::offset_of!(KernelArgs, kernel_base) == 0);
+    assert!(core::mem::offset_of!(KernelArgs, kernel_size) == 8);
+    assert!(core::mem::offset_of!(KernelArgs, stack_base) == 16);
+    assert!(core::mem::offset_of!(KernelArgs, stack_size) == 24);
+    assert!(core::mem::offset_of!(KernelArgs, env_base) == 32);
+    assert!(core::mem::offset_of!(KernelArgs, env_size) == 40);
+    assert!(core::mem::offset_of!(KernelArgs, hwdesc_base) == 48);
+    assert!(core::mem::offset_of!(KernelArgs, hwdesc_size) == 56);
+    assert!(core::mem::offset_of!(KernelArgs, areas_base) == 64);
+    assert!(core::mem::offset_of!(KernelArgs, areas_size) == 72);
+    assert!(core::mem::offset_of!(KernelArgs, bootstrap_base) == 80);
+    assert!(core::mem::offset_of!(KernelArgs, bootstrap_size) == 88);
+};
 
 fn select_mode(
     os: &impl Os,
@@ -384,8 +585,12 @@ fn load_to_memory<O: Os>(
             );
         }
         let node = node.unwrap();
+        check_armv7_boot_stack_guard("path-resolved");
+        println!("ARMV7: LOAD FILE PATH RESOLVED {}", path);
 
         let size = node.data().size();
+        println!("ARMV7: LOAD FILE NODE SIZE path={} bytes={}", path, size);
+        check_armv7_boot_stack_guard("node-size");
 
         print!("{}: 0/{} MiB", path, size / MIBI as u64);
 
@@ -393,16 +598,33 @@ fn load_to_memory<O: Os>(
         if ptr.is_null() {
             panic!("Failed to allocate memory for {}", path);
         }
+        check_armv7_boot_stack_guard("file-buffer-allocated");
+        println!(
+            "ARMV7: LOAD FILE BUFFER path={} address={:#X} bytes={}",
+            path, ptr as usize, size
+        );
 
         let slice = unsafe { slice::from_raw_parts_mut(ptr, size as usize) };
 
         let mut i = 0;
         for chunk in slice.chunks_mut(MIBI) {
             print!("\r{}: {}/{} MiB", path, i / MIBI as u64, size / MIBI as u64);
-            i += tx
+            check_armv7_boot_stack_guard("before-read-node-inner");
+            println!(
+                "ARMV7: LOAD FILE READ BEGIN path={} offset={} bytes={}",
+                path,
+                i,
+                chunk.len()
+            );
+            let read = tx
                 .read_node_inner(&node, i, chunk)
-                .unwrap_or_else(|err| panic!("Failed to read `{}` file: {}", path, err))
-                as u64;
+                .unwrap_or_else(|err| panic!("Failed to read `{}` file: {}", path, err));
+            println!(
+                "ARMV7: LOAD FILE READ RETURNED path={} offset={} bytes={}",
+                path, i, read
+            );
+            check_armv7_boot_stack_guard("after-read-node-inner");
+            i += read as u64;
         }
         println!("\r{}: {}/{} MiB", path, i / MIBI as u64, size / MIBI as u64);
 
@@ -473,7 +695,7 @@ fn main(os: &impl Os) -> (usize, u64, KernelArgs) {
 
     let hwdesc = os.hwdesc();
     println!("Hardware descriptor: {:x?}", hwdesc);
-    let (acpi_rsdp_base, acpi_rsdp_size) = match hwdesc {
+    let (hwdesc_base, hwdesc_size) = match hwdesc {
         OsHwDesc::Acpi(base, size) => (base, size),
         OsHwDesc::DeviceTree(base, size) => (base, size),
         OsHwDesc::NotFound => (0, 0),
@@ -692,22 +914,41 @@ fn main(os: &impl Os) -> (usize, u64, KernelArgs) {
     }
 
     #[allow(static_mut_refs)]
-    (
-        page_phys,
-        kernel_entry,
-        KernelArgs {
-            kernel_base: kernel.as_ptr() as u64,
-            kernel_size: kernel.len() as u64,
-            stack_base: stack_base as u64,
-            stack_size: stack_size as u64,
-            env_base: env_base as u64,
-            env_size: env_size as u64,
-            acpi_rsdp_base,
-            acpi_rsdp_size,
-            areas_base: unsafe { AREAS.as_ptr() as u64 },
-            areas_size: unsafe { (AREAS.len() * mem::size_of::<OsMemoryEntry>()) as u64 },
-            bootstrap_base,
-            bootstrap_size,
+    #[cfg(target_arch = "arm")]
+    let (kernel_base, kernel_size) = arch::armv7::kernel_physical_range()
+        .expect("ARMv7 paging did not publish the loaded kernel physical range");
+    #[cfg(not(target_arch = "arm"))]
+    let (kernel_base, kernel_size) = (kernel.as_ptr() as u64, kernel.len() as u64);
+
+    let args = KernelArgs {
+        // Describe the copied PT_LOAD image, not the temporary ELF file buffer.
+        kernel_base,
+        kernel_size,
+        stack_base: stack_base as u64,
+        stack_size: stack_size as u64,
+        env_base: env_base as u64,
+        env_size: env_size as u64,
+        hwdesc_base,
+        hwdesc_size,
+        areas_base: ptr::addr_of!(AREAS).cast::<OsMemoryEntry>() as u64,
+        areas_size: {
+            #[cfg(target_arch = "arm")]
+            {
+                unsafe { (AREAS_LEN * mem::size_of::<OsMemoryEntry>()) as u64 }
+            }
+            #[cfg(not(target_arch = "arm"))]
+            {
+                (AREAS_CAPACITY * mem::size_of::<OsMemoryEntry>()) as u64
+            }
         },
-    )
+        bootstrap_base,
+        bootstrap_size,
+    };
+
+    // Keep the ARMv7 preflight adjacent to the final producer of KernelArgs.
+    // This validates the physical handoff ranges; it does not configure LPAE.
+    #[cfg(target_arch = "arm")]
+    arch::armv7::validate_kernel_args(&args).expect("Invalid ARMv7 kernel handoff");
+
+    (page_phys, kernel_entry, args)
 }
