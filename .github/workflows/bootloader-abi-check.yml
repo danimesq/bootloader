@@ -112,7 +112,7 @@ jobs:
         with:
           repository: danimesq/kernel
           # Pin the paired kernel revision for reproducible ABI/QEMU evidence.
-          ref: cb7d109ac01b3c31765174d2bad17634908ad52d
+          ref: ba95112917a539d415fb567b7384039a191ce9bf
           path: kernel
       - name: Install pinned Rust components
         run: rustup component add rust-src --toolchain nightly-2026-05-24
@@ -129,7 +129,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/armv7
-          cargo rustc --bin kernel --manifest-path Cargo.toml --target armv7a-none-eabi --release -Z build-std=core,alloc -Zbuild-std-features=compiler-builtins-mem --features= -- -C link-arg=-T -C link-arg=linkers/armv7.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 --emit link=build/armv7/kernel.elf
+          cargo rustc --bin kernel --manifest-path Cargo.toml --target armv7a-none-eabi --release -Z build-std=core,alloc -Zbuild-std-features=compiler-builtins-mem --features=armv7-forcekill-probe -- -C link-arg=-T -C link-arg=linkers/armv7.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 --emit link=build/armv7/kernel.elf
       - name: Build the production ARMv7 bootloader
         run: make TARGET=armv7a-none-eabi production-loader
       - name: Install RedoxFS native build dependencies
