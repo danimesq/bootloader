@@ -164,10 +164,13 @@ ordered_markers=(
     "ARMV7: USERSPACE CONTEXT REMOVED FROM SCHEDULER REGISTRY"
     "ARMV7: SCHEDULER SWITCHED AWAY FROM DEAD USER CONTEXT"
     "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
-    "ARMV7: USERSPACE PROC HANDLES CLOSED"
+    # Closing the last handle for B destroys its Context immediately.
+    # B shares A's address space, so the observer must report the two remaining
+    # owners rather than claim that the shared address space itself was freed.
     "ARMV7: FRAME PAGES RETURNED TO ALLOCATOR"
-    "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=3"
+    "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=3 remaining_strong_refs=2"
     "ARMV7: CONTEXT FIELDS RELEASED id=3"
+    "ARMV7: USERSPACE PROC HANDLES CLOSED"
 )
 previous_line=0
 for marker in "${ordered_markers[@]}"; do
@@ -180,4 +183,4 @@ for marker in "${ordered_markers[@]}"; do
     previous_line="$line"
 done
 
-echo "PASS: production ARMv7 handoff created and started a second userspace context through ProcScheme, observed its shared counter advance, requested non-self ForceKill, proved the counter frozen while the requester continued, closed all fixture handles, observed the final strong-Arc context destructor, and observed physical pages returned to the buddy allocator."
+echo "PASS: production ARMv7 handoff created and started a second userspace context through ProcScheme, observed its shared counter advance, requested non-self ForceKill, proved the counter frozen while the requester continued, observed B\047s Context destruction and release of its address-space Arc while A retained the shared address space, closed all fixture handles, and observed physical pages returned to the buddy allocator."
