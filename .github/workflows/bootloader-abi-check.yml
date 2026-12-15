@@ -2,7 +2,7 @@ name: Bootloader ABI, ARMv7 preflight, FDT and memory-map checks
 
 on:
   push:
-    branches: [armv7-kernel-handoff-abi]
+    branches: [armv7-kernel-handoff-abi, armv7-forcekill-lifecycle-hardening]
   pull_request:
     branches: [main, master]
     paths:
@@ -12,6 +12,7 @@ on:
       - "mk/**"
       - "linker/**"
       - "src/**"
+      - "tests/**"
       - "asm/**"
       - "targets/**"
       - "docs/**"
