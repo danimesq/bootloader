@@ -284,13 +284,16 @@ _start:
     cmp r0, #0
     blt .Lclose_failed
 
-    /* Stop on a dead context must return EOWNERDEAD. */
+    /*
+     * The ordinary "status" endpoint is unprivileged: Stop must be denied
+     * with EPERM, regardless of the target's lifecycle state.
+     */
     mov r0, #7
     ldr r1, =stop_command
     mov r2, #4
     ldr r7, =0x21000004         /* SYS_WRITE */
     svc #0
-    cmn r0, #130                /* -EOWNERDEAD */
+    cmn r0, #1                  /* -EPERM: unprivileged Stop is forbidden */
     bne .Ldead_stop_unexpected
     DEBUG_WRITE dead_stop_rejected_message, dead_stop_rejected_message_end
 
@@ -485,7 +488,7 @@ restart_rejected_message:
     .ascii "ARMV7: DEAD CONTEXT RESTART REJECTED\r\n"
 restart_rejected_message_end:
 dead_stop_rejected_message:
-    .ascii "ARMV7: DEAD CONTEXT STOP REJECTED\r\n"
+    .ascii "ARMV7: UNPRIVILEGED PROC STOP DENIED\r\n"
 dead_stop_rejected_message_end:
 closed_handle_rejected_message:
     .ascii "ARMV7: CLOSED PROC HANDLE REJECTED\r\n"
@@ -494,7 +497,7 @@ restart_unexpected_message:
     .ascii "ARMV7: DEAD CONTEXT RESTART UNEXPECTEDLY SUCCEEDED\r\n"
 restart_unexpected_message_end:
 dead_stop_unexpected_message:
-    .ascii "ARMV7: DEAD CONTEXT STOP UNEXPECTEDLY SUCCEEDED\r\n"
+    .ascii "ARMV7: UNPRIVILEGED PROC STOP RETURNED WRONG RESULT\r\n"
 dead_stop_unexpected_message_end:
 closed_handle_unexpected_message:
     .ascii "ARMV7: CLOSED PROC HANDLE UNEXPECTEDLY WORKED\r\n"
