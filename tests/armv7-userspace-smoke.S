@@ -336,19 +336,12 @@ _start:
     blo .Lcreate_worker
 
     /*
-     * A is now the final address-space owner. Open a self-status handle first,
-     * then close the address-space and cur-context handles so exit_context can
-     * take the final Arc and run AddrSpace::into_drop().
+     * A has released every ProcScheme handle and is now the final address-space
+     * owner. Exit through a real user-mode translation fault, not self-ForceKill:
+     * a self-ForceKill status write keeps its in-flight FileDescriptor alive
+     * while exit_context closes the table, so ProcScheme::close cannot retire
+     * that active handle until the syscall unwinds.
      */
-    mov r0, #2
-    ldr r1, =status_path
-    mov r2, #6
-    mov r3, #9
-    ldr r7, =0x201003dc
-    svc #0
-    cmp r0, #0
-    blt .Lproc_open_failed
-
     mov r0, #4
     ldr r7, =0x20000006         /* SYS_CLOSE */
     svc #0
@@ -361,14 +354,11 @@ _start:
     blt .Lclose_failed
     DEBUG_WRITE context_a_handles_closed_message, context_a_handles_closed_message_end
 
-    DEBUG_WRITE context_a_forcekill_requested_message, context_a_forcekill_requested_message_end
-    mov r0, #9
-    ldr r1, =force_kill_command
-    mov r2, #4
-    ldr r7, =0x21000004         /* SYS_WRITE */
-    svc #0
-    /* Self ForceKill must never return to this userspace instruction. */
-    DEBUG_WRITE self_forcekill_returned_message, self_forcekill_returned_message_end
+    DEBUG_WRITE context_a_exit_fault_requested_message, context_a_exit_fault_requested_message_end
+    /* 0x70000000 is a user VA with no grant; the data abort must exit A. */
+    ldr r0, =0x70000000
+    ldr r1, [r0]
+    DEBUG_WRITE context_a_exit_fault_returned_message, context_a_exit_fault_returned_message_end
 
 .Lhalt:
     b .Lhalt
@@ -545,11 +535,11 @@ worker_ctx_closed_message_end:
 context_a_handles_closed_message:
     .ascii "ARMV7: USERSPACE PROC CONTEXT A HANDLES CLOSED\r\n"
 context_a_handles_closed_message_end:
-context_a_forcekill_requested_message:
-    .ascii "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL REQUESTED\r\n"
-context_a_forcekill_requested_message_end:
-self_forcekill_returned_message:
-    .ascii "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL RETURNED\r\n"
-self_forcekill_returned_message_end:
+context_a_exit_fault_requested_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT A EXIT FAULT REQUESTED\r\n"
+context_a_exit_fault_requested_message_end:
+context_a_exit_fault_returned_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT A EXIT FAULT RETURNED\r\n"
+context_a_exit_fault_returned_message_end:
 
 .ltorg
