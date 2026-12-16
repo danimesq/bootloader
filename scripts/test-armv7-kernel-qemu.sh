@@ -190,6 +190,75 @@ count_at_least() {
     fi
 }
 
+log_field() {
+    local line="$1"
+    local field="$2"
+    sed -n "s/.*$field=\\([0-9][0-9]*\\).*/\\1/p" <<<"$line"
+}
+
+assert_equal_fields() {
+    local marker="$1"
+    local left="$2"
+    local right="$3"
+    local line a b
+    line="$(grep -F "$marker" "$QEMU_LOG" | tail -n 1 || true)"
+    a="$(log_field "$line" "$left")"
+    b="$(log_field "$line" "$right")"
+    if [[ -z "$a" || -z "$b" || "$a" != "$b" ]]; then
+        echo "ERROR: invariant failed for '$marker': $left=$a, $right=$b" >&2
+        exit 1
+    fi
+}
+
+assert_true_field() {
+    local marker="$1"
+    local field="$2"
+    local line
+    line="$(grep -F "$marker" "$QEMU_LOG" | tail -n 1 || true)"
+    if [[ "$line" != *"$field=true"* ]]; then
+        echo "ERROR: expected $field=true in '$marker': $line" >&2
+        exit 1
+    fi
+}
+
+assert_reclaimed_fields() {
+    local marker="$1"
+    local line free_before free_after used_before used_after
+    line="$(grep -F "$marker" "$QEMU_LOG" | tail -n 1 || true)"
+    free_before="$(log_field "$line" free_before)"
+    free_after="$(log_field "$line" free_after)"
+    used_before="$(log_field "$line" used_before)"
+    used_after="$(log_field "$line" used_after)"
+    if [[ -z "$free_before" || -z "$free_after" || -z "$used_before" || -z "$used_after" ]]; then
+        echo "ERROR: missing allocator accounting in '$marker': $line" >&2
+        exit 1
+    fi
+    if [[ "$free_after" -le "$free_before" || "$used_after" -ge "$used_before" ]]; then
+        echo "ERROR: partial-failure cleanup did not reclaim memory for '$marker': free $free_before->$free_after, used $used_before->$used_after" >&2
+        exit 1
+    fi
+}
+
+assert_all_rows_decrement() {
+    local marker="$1"
+    local before_field="$2"
+    local after_field="$3"
+    local rows=0 line before after
+    while IFS= read -r line; do
+        before="$(log_field "$line" "$before_field")"
+        after="$(log_field "$line" "$after_field")"
+        if [[ -z "$before" || -z "$after" || "$after" -ne $((before - 1)) ]]; then
+            echo "ERROR: expected $after_field=$before_field-1 in '$marker': $line" >&2
+            exit 1
+        fi
+        rows=$((rows + 1))
+    done < <(grep -F "$marker" "$QEMU_LOG" || true)
+    if [[ "$rows" -eq 0 ]]; then
+        echo "ERROR: no rows found for decrement assertion '$marker'" >&2
+        exit 1
+    fi
+}
+
 snapshot_value() {
     local context_id="$1"
     local phase="$2"
@@ -229,6 +298,35 @@ require_next() {
     fi
     previous_line="$line"
 }
+
+# Partial creation failures must leave both registries unchanged and
+# return the allocator to its pre-context state.
+for stage in 1 2 3; do
+    spawn_marker="ARMV7: CONTEXT SPAWN FAILPOINT CLEAN stage=$stage"
+    table_marker="ARMV7: PROC CREATE FAILPOINT HANDLE TABLE CLEAN stage=$stage"
+    assert_equal_fields "$spawn_marker" contexts_before contexts_after
+    assert_reclaimed_fields "$spawn_marker"
+    assert_equal_fields "$table_marker" handles_before handles_after
+    assert_equal_fields "$table_marker" contexts_before contexts_after
+done
+
+publish_marker="ARMV7: PROC CONTEXT HANDLE PUBLISH FAILPOINT CLEAN"
+assert_true_field "$publish_marker" registry_removed
+assert_equal_fields "$publish_marker" handles_before handles_after
+assert_equal_fields "$publish_marker" contexts_before contexts_after
+assert_reclaimed_fields "$publish_marker"
+
+config_marker="ARMV7: PROC ADDRSPACE CONFIG FAILPOINT CLEAN"
+assert_equal_fields "$config_marker" source_refs_before source_refs_after
+assert_true_field "$config_marker" handle_unchanged
+assert_true_field "ARMV7: PROC ADDRSPACE CONFIG INVALID SOURCE REJECTED" unchanged
+
+# Failed fd publication and failed configuration each close their final
+# unstarted-context handle, remove one registry entry, and reclaim its pages.
+assert_all_rows_decrement "ARMV7: UNSCHEDULED CONTEXT REMOVED" contexts_before contexts_after
+assert_all_rows_decrement "ARMV7: UNSCHEDULED CONTEXT REMOVED" handles_before handles_after
+assert_reclaimed_fields "ARMV7: UNSCHEDULED CONTEXT RECLAIMED id=7"
+assert_reclaimed_fields "ARMV7: UNSCHEDULED CONTEXT RECLAIMED id=8"
 
 # Three independent create -> start -> non-self kill -> close cycles. The
 # address-space observer must see A (plus fd 4) still owning the shared space.
