@@ -155,6 +155,18 @@ _start:
     bne .Lcreate_handle_rollback_unexpected
     DEBUG_WRITE create_handle_rollback_message, create_handle_rollback_message_end
 
+    /* Exercise openat_into's rollback when the destination slot is invalid. */
+    mov r0, r10
+    ldr r1, =new_context_path
+    mov r2, #0                  /* O_RDONLY */
+    mov r3, #0                  /* fcntl flags */
+    mov r4, #64                 /* outside the allocated lower fd table */
+    ldr r7, =0x101003da         /* SYS_OPENAT_INTO */
+    svc #0
+    cmn r0, #17                 /* -EEXIST from descriptor publication */
+    bne .Lcreate_openat_handle_rollback_unexpected
+    DEBUG_WRITE create_openat_handle_rollback_message, create_openat_handle_rollback_message_end
+
     /* Keep the initial failpoint literals within ARM's PC-relative range. */
     b .Lafter_initial_failpoint_pool
     .ltorg
@@ -575,6 +587,9 @@ _start:
 .Lcreate_handle_rollback_unexpected:
     DEBUG_WRITE create_handle_rollback_unexpected_message, create_handle_rollback_unexpected_message_end
     b .Lhalt
+.Lcreate_openat_handle_rollback_unexpected:
+    DEBUG_WRITE create_openat_handle_rollback_unexpected_message, create_openat_handle_rollback_unexpected_message_end
+    b .Lhalt
 .Lconfig_failpoint_unexpected:
     DEBUG_WRITE config_failpoint_unexpected_message, config_failpoint_unexpected_message_end
     b .Lhalt
@@ -715,6 +730,9 @@ context_handle_publish_message_end:
 create_handle_rollback_message:
     .ascii "ARMV7: USERSPACE PROC CREATE HANDLE ROLLBACK PASSED\r\n"
 create_handle_rollback_message_end:
+create_openat_handle_rollback_message:
+    .ascii "ARMV7: USERSPACE PROC CREATE OPENAT ROLLBACK PASSED\r\n"
+create_openat_handle_rollback_message_end:
 config_failpoint_message:
     .ascii "ARMV7: USERSPACE PROC ADDRSPACE CLONE FAILURE PASSED\r\n"
 config_failpoint_message_end:
@@ -730,6 +748,9 @@ create_failpoint_unexpected_message_end:
 create_handle_rollback_unexpected_message:
     .ascii "ARMV7: USERSPACE PROC CREATE HANDLE ROLLBACK FAILED\r\n"
 create_handle_rollback_unexpected_message_end:
+create_openat_handle_rollback_unexpected_message:
+    .ascii "ARMV7: USERSPACE PROC CREATE OPENAT ROLLBACK FAILED\r\n"
+create_openat_handle_rollback_unexpected_message_end:
 config_failpoint_unexpected_message:
     .ascii "ARMV7: USERSPACE PROC ADDRSPACE CLONE FAILPOINT RETURNED WRONG RESULT\r\n"
 config_failpoint_unexpected_message_end:
