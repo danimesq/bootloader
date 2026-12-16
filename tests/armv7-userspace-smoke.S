@@ -158,10 +158,10 @@ _start:
     /* Exercise openat_into's rollback when the destination slot is invalid. */
     mov r0, r10
     ldr r1, =new_context_path
-    mov r2, #0                  /* O_RDONLY */
-    mov r3, #0                  /* fcntl flags */
+    mov r2, #11                 /* path length */
+    mov r3, #0                  /* O_RDONLY */
     mov r4, #64                 /* outside the allocated lower fd table */
-    ldr r7, =0x101003da         /* SYS_OPENAT_INTO */
+    ldr r7, =0x101003da         /* SYS_OPENAT_INTO2 */
     svc #0
     cmn r0, #17                 /* -EEXIST from descriptor publication */
     bne .Lcreate_openat_handle_rollback_unexpected
