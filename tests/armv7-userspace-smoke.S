@@ -23,6 +23,51 @@
     blt .Lwrite_failed
 .endm
 
+/* Arm and consume one ProcScheme context-creation failpoint. */
+.macro EXPECT_CONTEXT_CREATE_FAILURE path, path_end, marker, marker_end
+    mov r0, r10
+    ldr r1, =\path
+    ldr r2, =\path_end
+    sub r2, r2, r1
+    mov r3, #10
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #10
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    mov r0, r10
+    ldr r1, =new_context_path
+    mov r2, #11
+    mov r3, #11
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmn r0, #12                 /* -ENOMEM: injected creation failure */
+    bne .Lcreate_failpoint_unexpected
+    DEBUG_WRITE \marker, \marker_end
+.endm
+
+.macro ARM_ADDRSPACE_CONFIG_FAILURE
+    mov r0, r10
+    ldr r1, =test_fail_addrspace_config_path
+    ldr r2, =test_fail_addrspace_config_path_end
+    sub r2, r2, r1
+    mov r3, #10
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #10
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+.endm
+
 .section .text.boot, "ax", %progbits
 .global _start
 .type _start, %function
@@ -93,6 +138,23 @@ _start:
 .Lproc_found:
     ldr r10, [r0, #4]           /* kernel.proc root capability */
 
+    /* Context construction must unwind every partially allocated stage. */
+    EXPECT_CONTEXT_CREATE_FAILURE test_fail_context_after_init_path, test_fail_context_after_init_path_end, context_create_after_init_message, context_create_after_init_message_end
+    EXPECT_CONTEXT_CREATE_FAILURE test_fail_context_after_addrspace_path, test_fail_context_after_addrspace_path_end, context_create_after_addrspace_message, context_create_after_addrspace_message_end
+    EXPECT_CONTEXT_CREATE_FAILURE test_fail_context_after_registry_path, test_fail_context_after_registry_path_end, context_create_after_registry_message, context_create_after_registry_message_end
+    EXPECT_CONTEXT_CREATE_FAILURE test_fail_context_handle_publish_path, test_fail_context_handle_publish_path_end, context_handle_publish_message, context_handle_publish_message_end
+
+    /* A Proc handle created before an invalid fd-table insertion must be closed. */
+    mov r0, r10
+    ldr r1, =new_context_path
+    mov r2, #11
+    mov r3, #64                 /* The lower descriptor table has slots 0..63. */
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmn r0, #17                 /* -EEXIST: fd 64 is outside the allocated table */
+    bne .Lcreate_handle_rollback_unexpected
+    DEBUG_WRITE create_handle_rollback_message, create_handle_rollback_message_end
+
     /* Open A's cur-context handle as fd 2. */
     mov r0, r10
     ldr r1, =cur_context_path
@@ -128,6 +190,80 @@ _start:
     ldr r0, =worker_cycle_count
     mov r1, #0
     str r1, [r0]
+
+    /*
+     * Fail address-space configuration after taking a temporary Arc, then
+     * reject a valid Proc handle of the wrong kind. Neither write may publish
+     * AwaitingAddrSpaceChange; closing fd 5 must leave B's private address
+     * space intact, and closing fd 3 must reap this never-started context.
+     */
+    ARM_ADDRSPACE_CONFIG_FAILURE
+
+    mov r0, r10
+    ldr r1, =new_context_path
+    mov r2, #11
+    mov r3, #3
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    mov r0, #3
+    ldr r1, =current_addrspace_path
+    mov r2, #17
+    mov r3, #5
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    ldr r1, =worker_addrspace_config
+    mov r2, #4
+    str r2, [r1]
+    ldr r2, =worker_stack_top
+    ldr r2, [r2]
+    str r2, [r1, #4]
+    ldr r2, =worker_entry
+    str r2, [r1, #8]
+
+    mov r0, #5
+    ldr r1, =worker_addrspace_config
+    mov r2, #12
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmn r0, #12                 /* -ENOMEM: fail after cloning A's addrspace */
+    bne .Lconfig_failpoint_unexpected
+    DEBUG_WRITE config_failpoint_message, config_failpoint_message_end
+
+    ldr r1, =invalid_addrspace_config
+    mov r2, #2                  /* fd 2 is a Proc context handle, not addrspace */
+    str r2, [r1]
+    ldr r2, =worker_stack_top
+    ldr r2, [r2]
+    str r2, [r1, #4]
+    ldr r2, =worker_entry
+    str r2, [r1, #8]
+
+    mov r0, #5
+    ldr r1, =invalid_addrspace_config
+    mov r2, #12
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmn r0, #9                  /* -EBADF: wrong source handle kind */
+    bne .Lconfig_invalid_unexpected
+    DEBUG_WRITE config_invalid_message, config_invalid_message_end
+
+    mov r0, #5
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+    mov r0, #3
+    ldr r7, =0x20000006         /* SYS_CLOSE: last handle reaps unstarted B */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+    DEBUG_WRITE config_cleanup_message, config_cleanup_message_end
 
 .Lcreate_worker:
     /* Create the next B; fd 3 is reused only after the prior B is destroyed. */
@@ -414,6 +550,18 @@ _start:
 .Lclosed_handle_unexpected:
     DEBUG_WRITE closed_handle_unexpected_message, closed_handle_unexpected_message_end
     b .Lhalt
+.Lcreate_failpoint_unexpected:
+    DEBUG_WRITE create_failpoint_unexpected_message, create_failpoint_unexpected_message_end
+    b .Lhalt
+.Lcreate_handle_rollback_unexpected:
+    DEBUG_WRITE create_handle_rollback_unexpected_message, create_handle_rollback_unexpected_message_end
+    b .Lhalt
+.Lconfig_failpoint_unexpected:
+    DEBUG_WRITE config_failpoint_unexpected_message, config_failpoint_unexpected_message_end
+    b .Lhalt
+.Lconfig_invalid_unexpected:
+    DEBUG_WRITE config_invalid_unexpected_message, config_invalid_unexpected_message_end
+    b .Lhalt
 
 .align 3
 bootstrap_stack_map:
@@ -442,6 +590,21 @@ start_path:
     .ascii "start"
 status_path:
     .ascii "status"
+test_fail_context_after_init_path:
+    .ascii "test-fail-context-after-init"
+test_fail_context_after_init_path_end:
+test_fail_context_after_addrspace_path:
+    .ascii "test-fail-context-after-address-space"
+test_fail_context_after_addrspace_path_end:
+test_fail_context_after_registry_path:
+    .ascii "test-fail-context-after-registry"
+test_fail_context_after_registry_path_end:
+test_fail_context_handle_publish_path:
+    .ascii "test-fail-context-handle-publish"
+test_fail_context_handle_publish_path_end:
+test_fail_addrspace_config_path:
+    .ascii "test-fail-address-space-config"
+test_fail_addrspace_config_path_end:
 
 .align 2
 force_kill_command:
@@ -454,6 +617,10 @@ worker_addrspace_config:
     .word 4                      /* A's addrspace descriptor */
     .word 0                      /* B's stack pointer, filled at runtime */
     .word 0                      /* B's instruction pointer, filled at runtime */
+invalid_addrspace_config:
+    .word 2                      /* A's cur-context handle, deliberately wrong */
+    .word 0
+    .word 0
 worker_stack_top:
     .word 0
 worker_counter:
@@ -512,6 +679,42 @@ close_failed_message_end:
 proc_open_message:
     .ascii "ARMV7: USERSPACE PROC OPEN PASSED\r\n"
 proc_open_message_end:
+context_create_after_init_message:
+    .ascii "ARMV7: USERSPACE CONTEXT CREATE AFTER INIT FAILPOINT PASSED\r\n"
+context_create_after_init_message_end:
+context_create_after_addrspace_message:
+    .ascii "ARMV7: USERSPACE CONTEXT CREATE AFTER ADDRSPACE FAILPOINT PASSED\r\n"
+context_create_after_addrspace_message_end:
+context_create_after_registry_message:
+    .ascii "ARMV7: USERSPACE CONTEXT CREATE AFTER REGISTRY FAILPOINT PASSED\r\n"
+context_create_after_registry_message_end:
+context_handle_publish_message:
+    .ascii "ARMV7: USERSPACE CONTEXT HANDLE PUBLISH FAILPOINT PASSED\r\n"
+context_handle_publish_message_end:
+create_handle_rollback_message:
+    .ascii "ARMV7: USERSPACE PROC CREATE HANDLE ROLLBACK PASSED\r\n"
+create_handle_rollback_message_end:
+config_failpoint_message:
+    .ascii "ARMV7: USERSPACE PROC ADDRSPACE CLONE FAILURE PASSED\r\n"
+config_failpoint_message_end:
+config_invalid_message:
+    .ascii "ARMV7: USERSPACE PROC ADDRSPACE INVALID SOURCE PASSED\r\n"
+config_invalid_message_end:
+config_cleanup_message:
+    .ascii "ARMV7: USERSPACE PROC CONFIG FAILURE CLEANUP PASSED\r\n"
+config_cleanup_message_end:
+create_failpoint_unexpected_message:
+    .ascii "ARMV7: USERSPACE PROC CREATE FAILPOINT RETURNED WRONG RESULT\r\n"
+create_failpoint_unexpected_message_end:
+create_handle_rollback_unexpected_message:
+    .ascii "ARMV7: USERSPACE PROC CREATE HANDLE ROLLBACK FAILED\r\n"
+create_handle_rollback_unexpected_message_end:
+config_failpoint_unexpected_message:
+    .ascii "ARMV7: USERSPACE PROC ADDRSPACE CLONE FAILPOINT RETURNED WRONG RESULT\r\n"
+config_failpoint_unexpected_message_end:
+config_invalid_unexpected_message:
+    .ascii "ARMV7: USERSPACE PROC ADDRSPACE INVALID SOURCE RETURNED WRONG RESULT\r\n"
+config_invalid_unexpected_message_end:
 worker_started_message:
     .ascii "ARMV7: USERSPACE PROC CONTEXT B STARTED\r\n"
 worker_started_message_end:
