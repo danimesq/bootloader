@@ -2,7 +2,7 @@ name: Bootloader ABI, ARMv7 preflight, FDT and memory-map checks
 
 on:
   push:
-    branches: [armv7-kernel-handoff-abi]
+    branches: [armv7-kernel-handoff-abi, armv7-forcekill-lifecycle-hardening]
   pull_request:
     branches: [main, master]
     paths:
@@ -12,6 +12,7 @@ on:
       - "mk/**"
       - "linker/**"
       - "src/**"
+      - "tests/**"
       - "asm/**"
       - "targets/**"
       - "docs/**"
@@ -112,7 +113,7 @@ jobs:
         with:
           repository: danimesq/kernel
           # Pin the paired kernel revision for reproducible ABI/QEMU evidence.
-          ref: ba95112917a539d415fb567b7384039a191ce9bf
+          ref: 88b5a233e2ef163e3fcc1a0cae820ccca555f84a
           path: kernel
       - name: Install pinned Rust components
         run: rustup component add rust-src --toolchain nightly-2026-05-24

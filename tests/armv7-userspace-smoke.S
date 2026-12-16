@@ -3,13 +3,13 @@
 .arm
 
 /*
- * Real two-context ProcScheme acceptance fixture.
+ * Real ProcScheme lifecycle acceptance fixture.
  *
- * Context A creates B through new-context, gives B A's address space plus a
- * separate mapped stack, installs B's PC/SP through current-addrspace, and
- * starts B through start. B increments a shared counter and yields on every
- * iteration. A observes progress, requests non-self ForceKill through B's
- * status handle, and proves the counter freezes while A keeps executing.
+ * Context A creates three sequential B contexts. Each B receives A's address
+ * space, reuses a dedicated mapped stack, advances a shared counter, and is
+ * terminated through a non-self ForceKill. A proves each counter freezes and
+ * each B's resources return to the allocator. Finally A closes every remaining
+ * handle and self-terminates so its address space can be reclaimed as well.
  */
 
 .macro DEBUG_WRITE start, finish
@@ -21,6 +21,51 @@
     svc #0
     cmp r0, #0
     blt .Lwrite_failed
+.endm
+
+/* Arm and consume one ProcScheme context-creation failpoint. */
+.macro EXPECT_CONTEXT_CREATE_FAILURE path, path_end, marker, marker_end
+    mov r0, r10
+    ldr r1, =\path
+    ldr r2, =\path_end
+    sub r2, r2, r1
+    mov r3, #10
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #10
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    mov r0, r10
+    ldr r1, =new_context_path
+    mov r2, #11
+    mov r3, #11
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmn r0, #12                 /* -ENOMEM: injected creation failure */
+    bne .Lcreate_failpoint_unexpected
+    DEBUG_WRITE \marker, \marker_end
+.endm
+
+.macro ARM_ADDRSPACE_CONFIG_FAILURE
+    mov r0, r10
+    ldr r1, =test_fail_addrspace_config_path
+    ldr r2, =test_fail_addrspace_config_path_end
+    sub r2, r2, r1
+    mov r3, #10
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #10
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
 .endm
 
 .section .text.boot, "ax", %progbits
@@ -93,6 +138,40 @@ _start:
 .Lproc_found:
     ldr r10, [r0, #4]           /* kernel.proc root capability */
 
+    /* Context construction must unwind every partially allocated stage. */
+    EXPECT_CONTEXT_CREATE_FAILURE test_fail_context_after_init_path, test_fail_context_after_init_path_end, context_create_after_init_message, context_create_after_init_message_end
+    EXPECT_CONTEXT_CREATE_FAILURE test_fail_context_after_addrspace_path, test_fail_context_after_addrspace_path_end, context_create_after_addrspace_message, context_create_after_addrspace_message_end
+    EXPECT_CONTEXT_CREATE_FAILURE test_fail_context_after_registry_path, test_fail_context_after_registry_path_end, context_create_after_registry_message, context_create_after_registry_message_end
+    EXPECT_CONTEXT_CREATE_FAILURE test_fail_context_handle_publish_path, test_fail_context_handle_publish_path_end, context_handle_publish_message, context_handle_publish_message_end
+
+    /* A Proc handle created before an invalid fd-table insertion must be closed. */
+    mov r0, r10
+    ldr r1, =new_context_path
+    mov r2, #11
+    mov r3, #64                 /* The lower descriptor table has slots 0..63. */
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmn r0, #17                 /* -EEXIST: fd 64 is outside the allocated table */
+    bne .Lcreate_handle_rollback_unexpected
+    DEBUG_WRITE create_handle_rollback_message, create_handle_rollback_message_end
+
+    /* Exercise openat_into's rollback when the destination slot is invalid. */
+    mov r0, r10
+    ldr r1, =new_context_path
+    mov r2, #11                 /* path length */
+    mov r3, #0                  /* O_RDONLY */
+    mov r4, #64                 /* outside the allocated lower fd table */
+    ldr r7, =0x101003da         /* SYS_OPENAT_INTO2 */
+    svc #0
+    cmn r0, #17                 /* -EEXIST from descriptor publication */
+    bne .Lcreate_openat_handle_rollback_unexpected
+    DEBUG_WRITE create_openat_handle_rollback_message, create_openat_handle_rollback_message_end
+
+    /* Keep the initial failpoint literals within ARM's PC-relative range. */
+    b .Lafter_initial_failpoint_pool
+    .ltorg
+.Lafter_initial_failpoint_pool:
+
     /* Open A's cur-context handle as fd 2. */
     mov r0, r10
     ldr r1, =cur_context_path
@@ -102,17 +181,6 @@ _start:
     svc #0
     cmp r0, #0
     blt .Lproc_open_failed
-
-    /* Create B; new-context returns a handle bound to the not-yet-started B. */
-    mov r0, r10
-    ldr r1, =new_context_path
-    mov r2, #11
-    mov r3, #3
-    ldr r7, =0x201003dc
-    svc #0
-    cmp r0, #0
-    blt .Lproc_open_failed
-    DEBUG_WRITE proc_open_message, proc_open_message_end
 
     /* Obtain A's address-space handle as fd 4. */
     mov r0, #2
@@ -124,7 +192,7 @@ _start:
     cmp r0, #0
     blt .Lproc_open_failed
 
-    /* Map B a separate 64 KiB stack in the shared address space. */
+    /* Allocate one worker stack and reuse it after each B is fully destroyed. */
     ldr r0, =0xffffffff
     ldr r1, =worker_stack_map
     mov r2, #16
@@ -136,6 +204,98 @@ _start:
     bic r8, r8, #7
     ldr r1, =worker_stack_top
     str r8, [r1]
+    ldr r0, =worker_cycle_count
+    mov r1, #0
+    str r1, [r0]
+
+    /*
+     * Fail address-space configuration after taking a temporary Arc, then
+     * reject a valid Proc handle of the wrong kind. Neither write may publish
+     * AwaitingAddrSpaceChange; closing fd 5 must leave B's private address
+     * space intact, and closing fd 3 must reap this never-started context.
+     */
+    ARM_ADDRSPACE_CONFIG_FAILURE
+
+    mov r0, r10
+    ldr r1, =new_context_path
+    mov r2, #11
+    mov r3, #3
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    mov r0, #3
+    ldr r1, =current_addrspace_path
+    mov r2, #17
+    mov r3, #5
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    ldr r1, =worker_addrspace_config
+    mov r2, #4
+    str r2, [r1]
+    ldr r2, =worker_stack_top
+    ldr r2, [r2]
+    str r2, [r1, #4]
+    ldr r2, =worker_entry
+    str r2, [r1, #8]
+
+    mov r0, #5
+    ldr r1, =worker_addrspace_config
+    mov r2, #12
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmn r0, #12                 /* -ENOMEM: fail after cloning A's addrspace */
+    bne .Lconfig_failpoint_unexpected
+    DEBUG_WRITE config_failpoint_message, config_failpoint_message_end
+
+    ldr r1, =invalid_addrspace_config
+    mov r2, #2                  /* fd 2 is a Proc context handle, not addrspace */
+    str r2, [r1]
+    ldr r2, =worker_stack_top
+    ldr r2, [r2]
+    str r2, [r1, #4]
+    ldr r2, =worker_entry
+    str r2, [r1, #8]
+
+    mov r0, #5
+    ldr r1, =invalid_addrspace_config
+    mov r2, #12
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmn r0, #9                  /* -EBADF: wrong source handle kind */
+    bne .Lconfig_invalid_unexpected
+    DEBUG_WRITE config_invalid_message, config_invalid_message_end
+
+    mov r0, #5
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+    mov r0, #3
+    ldr r7, =0x20000006         /* SYS_CLOSE: last handle reaps unstarted B */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+    DEBUG_WRITE config_cleanup_message, config_cleanup_message_end
+
+    /* Pool the address-space failure test literals before the worker loop. */
+    b .Lcreate_worker
+    .ltorg
+.Lcreate_worker:
+    /* Create the next B; fd 3 is reused only after the prior B is destroyed. */
+    mov r0, r10
+    ldr r1, =new_context_path
+    mov r2, #11
+    mov r3, #3
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+    DEBUG_WRITE proc_open_message, proc_open_message_end
 
     /* Open B's deferred current-addrspace switch handle as fd 5. */
     mov r0, #3
@@ -193,8 +353,11 @@ _start:
     cmp r0, #0
     blt .Lproc_start_failed
 
-    /* Wait for B to execute, then require a second counter observation. */
+    /* Pool worker-creation literals before the wait/progress loop. */
+    b .Lwait_worker
+    .ltorg
 .Lwait_worker:
+    /* Wait for B to execute, then require a second counter observation. */
     ldr r0, =worker_counter
     ldr r1, [r0]
     cmp r1, #0
@@ -261,29 +424,122 @@ _start:
     blo .Lprove_frozen
     DEBUG_WRITE counter_frozen_message, counter_frozen_message_end
 
-    /* Close all remaining ProcScheme handles created by this fixture. */
+    /* A dead context must not be restartable through a fresh start handle. */
+    mov r0, #3
+    ldr r1, =start_path
+    mov r2, #5
+    mov r3, #8
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #8
+    ldr r1, =start_payload
+    mov r2, #4
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmn r0, #22                 /* -EINVAL: Start is one-shot */
+    bne .Lrestart_unexpected
+    DEBUG_WRITE restart_rejected_message, restart_rejected_message_end
+    mov r0, #8
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    /*
+     * The ordinary "status" endpoint is unprivileged: Stop must be denied
+     * with EPERM, regardless of the target's lifecycle state.
+     */
+    mov r0, #7
+    ldr r1, =stop_command
+    mov r2, #4
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmn r0, #1                  /* -EPERM: unprivileged Stop is forbidden */
+    bne .Ldead_stop_unexpected
+    DEBUG_WRITE dead_stop_rejected_message, dead_stop_rejected_message_end
+
+    /* A closed Proc handle must reject subsequent operations with EBADF. */
     mov r0, #7
     ldr r7, =0x20000006         /* SYS_CLOSE */
     svc #0
     cmp r0, #0
     blt .Lclose_failed
-    mov r0, #4
-    ldr r7, =0x20000006
+    mov r0, #7
+    ldr r1, =stop_command
+    mov r2, #4
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmn r0, #9                  /* -EBADF */
+    bne .Lclosed_handle_unexpected
+    DEBUG_WRITE closed_handle_rejected_message, closed_handle_rejected_message_end
+
+    /* Pool literals used by the status/restart/kill checks. */
+    b .Lclose_worker_context
+    .ltorg
+.Lclose_worker_context:
+
+    /*
+     * Close B's last owning handle. Its Context and private resources must be
+     * destroyed before the next new-context cycle begins. Keep A's fd 2 and
+     * address-space fd 4 alive throughout the repeated B cycles.
+     */
+    mov r0, #3
+    ldr r7, =0x20000006         /* SYS_CLOSE */
     svc #0
     cmp r0, #0
     blt .Lclose_failed
-    mov r0, #3
-    ldr r7, =0x20000006
+    DEBUG_WRITE worker_ctx_closed_message, worker_ctx_closed_message_end
+
+    ldr r0, =worker_cycle_count
+    ldr r1, [r0]
+    add r1, r1, #1
+    str r1, [r0]
+    cmp r1, #3
+    blo .Lcreate_worker
+
+    /*
+     * A is now the final address-space owner. Open the self-status handle first,
+     * then close the address-space and cur-context handles so exit_context can
+     * take the final Arc and run AddrSpace::into_drop().
+     *
+     * sys_write no longer retains an extra descriptor Arc for this unpositioned
+     * handle, so exit_context can close it while the ForceKill syscall unwinds.
+     */
+    mov r0, #2
+    ldr r1, =status_path
+    mov r2, #6
+    mov r3, #9
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    mov r0, #4
+    ldr r7, =0x20000006         /* SYS_CLOSE */
     svc #0
     cmp r0, #0
     blt .Lclose_failed
     mov r0, #2
-    ldr r7, =0x20000006
+    ldr r7, =0x20000006         /* SYS_CLOSE */
     svc #0
     cmp r0, #0
     blt .Lclose_failed
-    DEBUG_WRITE handles_closed_message, handles_closed_message_end
+    DEBUG_WRITE context_a_handles_closed_message, context_a_handles_closed_message_end
 
+    DEBUG_WRITE context_a_forcekill_requested_message, context_a_forcekill_requested_message_end
+    mov r0, #9
+    ldr r1, =force_kill_command
+    mov r2, #4
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    /* Self ForceKill must never return to this userspace instruction. */
+    DEBUG_WRITE self_forcekill_returned_message, self_forcekill_returned_message_end
+
+    /* Keep the final lifecycle literals close to the code using them. */
+    b .Lhalt
+    .ltorg
 .Lhalt:
     b .Lhalt
 
@@ -316,7 +572,33 @@ _start:
 .Lclose_failed:
     DEBUG_WRITE close_failed_message, close_failed_message_end
     b .Lhalt
+.Lrestart_unexpected:
+    DEBUG_WRITE restart_unexpected_message, restart_unexpected_message_end
+    b .Lhalt
+.Ldead_stop_unexpected:
+    DEBUG_WRITE dead_stop_unexpected_message, dead_stop_unexpected_message_end
+    b .Lhalt
+.Lclosed_handle_unexpected:
+    DEBUG_WRITE closed_handle_unexpected_message, closed_handle_unexpected_message_end
+    b .Lhalt
+.Lcreate_failpoint_unexpected:
+    DEBUG_WRITE create_failpoint_unexpected_message, create_failpoint_unexpected_message_end
+    b .Lhalt
+.Lcreate_handle_rollback_unexpected:
+    DEBUG_WRITE create_handle_rollback_unexpected_message, create_handle_rollback_unexpected_message_end
+    b .Lhalt
+.Lcreate_openat_handle_rollback_unexpected:
+    DEBUG_WRITE create_openat_handle_rollback_unexpected_message, create_openat_handle_rollback_unexpected_message_end
+    b .Lhalt
+.Lconfig_failpoint_unexpected:
+    DEBUG_WRITE config_failpoint_unexpected_message, config_failpoint_unexpected_message_end
+    b .Lhalt
+.Lconfig_invalid_unexpected:
+    DEBUG_WRITE config_invalid_unexpected_message, config_invalid_unexpected_message_end
+    b .Lhalt
 
+    /* Error-reporting paths above all branch away before this final pool. */
+    .ltorg
 .align 3
 bootstrap_stack_map:
     .word 0
@@ -344,19 +626,42 @@ start_path:
     .ascii "start"
 status_path:
     .ascii "status"
+test_fail_context_after_init_path:
+    .ascii "test-fail-context-after-init"
+test_fail_context_after_init_path_end:
+test_fail_context_after_addrspace_path:
+    .ascii "test-fail-context-after-address-space"
+test_fail_context_after_addrspace_path_end:
+test_fail_context_after_registry_path:
+    .ascii "test-fail-context-after-registry"
+test_fail_context_after_registry_path_end:
+test_fail_context_handle_publish_path:
+    .ascii "test-fail-context-handle-publish"
+test_fail_context_handle_publish_path_end:
+test_fail_addrspace_config_path:
+    .ascii "test-fail-address-space-config"
+test_fail_addrspace_config_path_end:
 
 .align 2
 force_kill_command:
     .word 0xffffffff             /* ContextVerb::ForceKill */
+stop_command:
+    .word 1                      /* ContextVerb::Stop */
 start_payload:
     .word 1
 worker_addrspace_config:
     .word 4                      /* A's addrspace descriptor */
     .word 0                      /* B's stack pointer, filled at runtime */
     .word 0                      /* B's instruction pointer, filled at runtime */
+invalid_addrspace_config:
+    .word 2                      /* A's cur-context handle, deliberately wrong */
+    .word 0
+    .word 0
 worker_stack_top:
     .word 0
 worker_counter:
+    .word 0
+worker_cycle_count:
     .word 0
 
 /* B runs in A's shared address space, with its own stack, yielding per update. */
@@ -410,6 +715,48 @@ close_failed_message_end:
 proc_open_message:
     .ascii "ARMV7: USERSPACE PROC OPEN PASSED\r\n"
 proc_open_message_end:
+context_create_after_init_message:
+    .ascii "ARMV7: USERSPACE CONTEXT CREATE AFTER INIT FAILPOINT PASSED\r\n"
+context_create_after_init_message_end:
+context_create_after_addrspace_message:
+    .ascii "ARMV7: USERSPACE CONTEXT CREATE AFTER ADDRSPACE FAILPOINT PASSED\r\n"
+context_create_after_addrspace_message_end:
+context_create_after_registry_message:
+    .ascii "ARMV7: USERSPACE CONTEXT CREATE AFTER REGISTRY FAILPOINT PASSED\r\n"
+context_create_after_registry_message_end:
+context_handle_publish_message:
+    .ascii "ARMV7: USERSPACE CONTEXT HANDLE PUBLISH FAILPOINT PASSED\r\n"
+context_handle_publish_message_end:
+create_handle_rollback_message:
+    .ascii "ARMV7: USERSPACE PROC CREATE HANDLE ROLLBACK PASSED\r\n"
+create_handle_rollback_message_end:
+create_openat_handle_rollback_message:
+    .ascii "ARMV7: USERSPACE PROC CREATE OPENAT ROLLBACK PASSED\r\n"
+create_openat_handle_rollback_message_end:
+config_failpoint_message:
+    .ascii "ARMV7: USERSPACE PROC ADDRSPACE CLONE FAILURE PASSED\r\n"
+config_failpoint_message_end:
+config_invalid_message:
+    .ascii "ARMV7: USERSPACE PROC ADDRSPACE INVALID SOURCE PASSED\r\n"
+config_invalid_message_end:
+config_cleanup_message:
+    .ascii "ARMV7: USERSPACE PROC CONFIG FAILURE CLEANUP PASSED\r\n"
+config_cleanup_message_end:
+create_failpoint_unexpected_message:
+    .ascii "ARMV7: USERSPACE PROC CREATE FAILPOINT RETURNED WRONG RESULT\r\n"
+create_failpoint_unexpected_message_end:
+create_handle_rollback_unexpected_message:
+    .ascii "ARMV7: USERSPACE PROC CREATE HANDLE ROLLBACK FAILED\r\n"
+create_handle_rollback_unexpected_message_end:
+create_openat_handle_rollback_unexpected_message:
+    .ascii "ARMV7: USERSPACE PROC CREATE OPENAT ROLLBACK FAILED\r\n"
+create_openat_handle_rollback_unexpected_message_end:
+config_failpoint_unexpected_message:
+    .ascii "ARMV7: USERSPACE PROC ADDRSPACE CLONE FAILPOINT RETURNED WRONG RESULT\r\n"
+config_failpoint_unexpected_message_end:
+config_invalid_unexpected_message:
+    .ascii "ARMV7: USERSPACE PROC ADDRSPACE INVALID SOURCE RETURNED WRONG RESULT\r\n"
+config_invalid_unexpected_message_end:
 worker_started_message:
     .ascii "ARMV7: USERSPACE PROC CONTEXT B STARTED\r\n"
 worker_started_message_end:
@@ -422,8 +769,35 @@ forcekill_requested_message_end:
 counter_frozen_message:
     .ascii "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN\r\n"
 counter_frozen_message_end:
-handles_closed_message:
-    .ascii "ARMV7: USERSPACE PROC HANDLES CLOSED\r\n"
-handles_closed_message_end:
+restart_rejected_message:
+    .ascii "ARMV7: DEAD CONTEXT RESTART REJECTED\r\n"
+restart_rejected_message_end:
+dead_stop_rejected_message:
+    .ascii "ARMV7: UNPRIVILEGED PROC STOP DENIED\r\n"
+dead_stop_rejected_message_end:
+closed_handle_rejected_message:
+    .ascii "ARMV7: CLOSED PROC HANDLE REJECTED\r\n"
+closed_handle_rejected_message_end:
+restart_unexpected_message:
+    .ascii "ARMV7: DEAD CONTEXT RESTART UNEXPECTEDLY SUCCEEDED\r\n"
+restart_unexpected_message_end:
+dead_stop_unexpected_message:
+    .ascii "ARMV7: UNPRIVILEGED PROC STOP RETURNED WRONG RESULT\r\n"
+dead_stop_unexpected_message_end:
+closed_handle_unexpected_message:
+    .ascii "ARMV7: CLOSED PROC HANDLE UNEXPECTEDLY WORKED\r\n"
+closed_handle_unexpected_message_end:
+worker_ctx_closed_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT B HANDLES CLOSED\r\n"
+worker_ctx_closed_message_end:
+context_a_handles_closed_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT A HANDLES CLOSED\r\n"
+context_a_handles_closed_message_end:
+context_a_forcekill_requested_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL REQUESTED\r\n"
+context_a_forcekill_requested_message_end:
+self_forcekill_returned_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL RETURNED\r\n"
+self_forcekill_returned_message_end:
 
 .ltorg
