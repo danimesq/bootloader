@@ -113,7 +113,7 @@ jobs:
         with:
           repository: danimesq/kernel
           # Pin the paired kernel revision for reproducible ABI/QEMU evidence.
-          ref: f7bf019ecab6fbb10bc127990d9672172af738c3
+          ref: 7d4ce305420f47b4871fd263d0c6cc91b6d405ad
           path: kernel
       - name: Install pinned Rust components
         run: rustup component add rust-src --toolchain nightly-2026-05-24
