@@ -233,7 +233,7 @@ require_next() {
 # Three independent create -> start -> non-self kill -> close cycles. The
 # address-space observer must see A (plus fd 4) still owning the shared space.
 previous_line=0
-for context_id in 3 4 5; do
+for context_id in 9 10 11; do
     require_next "ARMV7: USERSPACE PROC CONTEXT B STARTED"
     require_next "ARMV7: USERSPACE PROC CONTEXT B COUNTER ADVANCED"
     require_next "ARMV7: USERSPACE PROC CONTEXT B FORCEKILL REQUESTED"
