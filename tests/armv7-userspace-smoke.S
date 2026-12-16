@@ -155,6 +155,11 @@ _start:
     bne .Lcreate_handle_rollback_unexpected
     DEBUG_WRITE create_handle_rollback_message, create_handle_rollback_message_end
 
+    /* Keep the initial failpoint literals within ARM's PC-relative range. */
+    b .Lafter_initial_failpoint_pool
+    .ltorg
+.Lafter_initial_failpoint_pool:
+
     /* Open A's cur-context handle as fd 2. */
     mov r0, r10
     ldr r1, =cur_context_path
@@ -265,6 +270,9 @@ _start:
     blt .Lclose_failed
     DEBUG_WRITE config_cleanup_message, config_cleanup_message_end
 
+    /* Pool the address-space failure test literals before the worker loop. */
+    b .Lcreate_worker
+    .ltorg
 .Lcreate_worker:
     /* Create the next B; fd 3 is reused only after the prior B is destroyed. */
     mov r0, r10
@@ -333,8 +341,11 @@ _start:
     cmp r0, #0
     blt .Lproc_start_failed
 
-    /* Wait for B to execute, then require a second counter observation. */
+    /* Pool worker-creation literals before the wait/progress loop. */
+    b .Lwait_worker
+    .ltorg
 .Lwait_worker:
+    /* Wait for B to execute, then require a second counter observation. */
     ldr r0, =worker_counter
     ldr r1, [r0]
     cmp r1, #0
@@ -452,6 +463,11 @@ _start:
     bne .Lclosed_handle_unexpected
     DEBUG_WRITE closed_handle_rejected_message, closed_handle_rejected_message_end
 
+    /* Pool literals used by the status/restart/kill checks. */
+    b .Lclose_worker_context
+    .ltorg
+.Lclose_worker_context:
+
     /*
      * Close B's last owning handle. Its Context and private resources must be
      * destroyed before the next new-context cycle begins. Keep A's fd 2 and
@@ -509,6 +525,9 @@ _start:
     /* Self ForceKill must never return to this userspace instruction. */
     DEBUG_WRITE self_forcekill_returned_message, self_forcekill_returned_message_end
 
+    /* Keep the final lifecycle literals close to the code using them. */
+    b .Lhalt
+    .ltorg
 .Lhalt:
     b .Lhalt
 
@@ -563,6 +582,8 @@ _start:
     DEBUG_WRITE config_invalid_unexpected_message, config_invalid_unexpected_message_end
     b .Lhalt
 
+    /* Error-reporting paths above all branch away before this final pool. */
+    .ltorg
 .align 3
 bootstrap_stack_map:
     .word 0
