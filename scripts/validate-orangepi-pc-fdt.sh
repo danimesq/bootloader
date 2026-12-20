@@ -55,6 +55,17 @@ contains "$uart_compatible" "snps,dw-apb-uart" "H3 UART0 compatible"
 [[ "$uart_width" == "4" ]] || fail "H3 UART0 register width must be 4, got '$uart_width'"
 [[ "$uart_status" == "okay" ]] || fail "H3 UART0 must be enabled, got '$uart_status'"
 
+# PIO is a nested interrupt controller. Its own IRQ inputs must target H3
+# R_INTC, and R_INTC's parent is the GIC. Keep this edge explicit in the
+# control FDT so the kernel's fallible graph builder can validate it.
+pio=/soc/pinctrl@1c20800
+pio_compatible=$(property s "$pio" compatible) || fail "missing H3 PIO compatible"
+pio_parent=$(property x "$pio" interrupt-parent) || fail "H3 PIO node is missing interrupt-parent"
+r_intc=/soc/interrupt-controller@1f00c00
+r_intc_phandle=$(property x "$r_intc" phandle) || fail "missing H3 R_INTC phandle"
+contains "$pio_compatible" "allwinner,sun8i-h3-pinctrl" "H3 PIO compatible"
+[[ "$pio_parent" == "$r_intc_phandle" ]] || fail "H3 PIO interrupt-parent $pio_parent does not match R_INTC phandle $r_intc_phandle"
+
 gic=/soc/interrupt-controller@1c81000
 gic_compatible=$(property s "$gic" compatible) || fail "missing H3 GIC compatible"
 gic_reg=$(property x "$gic" reg) || fail "missing H3 GIC register ranges"
