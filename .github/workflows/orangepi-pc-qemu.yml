@@ -55,7 +55,7 @@ jobs:
         with:
           repository: danimesq/kernel
           # Pin the paired kernel so a workflow run cannot race a branch update.
-          ref: 19f03ccea95c30dfbe50d5c01e5e0ec96243796d
+          ref: ae61f1e403aeee41058d9a50931a4125feaba541
           path: kernel
 
       - name: Check out the pinned initfs image builder
