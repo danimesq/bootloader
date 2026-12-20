@@ -69,9 +69,9 @@
 .endm
 
 .section .text.boot, "ax", %progbits
-.global _start
-.type _start, %function
-_start:
+.global armv7_smoke_parent_entry
+.type armv7_smoke_parent_entry, %function
+armv7_smoke_parent_entry:
     /* Find Debug scheme root and install stdout as fd 1. */
     ldr r0, =0x7fffc000
     ldr r1, [r0]
@@ -281,6 +281,163 @@ _start:
     cmp r0, #0
     blt .Lclose_failed
     DEBUG_WRITE config_cleanup_message, config_cleanup_message_end
+
+    /*
+     * Start a second context through the real Relibc CRT0 archive. The first
+     * bootstrap process has no initial stack, so this Proc child receives an
+     * explicitly constructed AAPCS32 argc/argv/envp/auxv stack.
+     */
+    ldr r0, =worker_stack_top
+    ldr r0, [r0]
+    sub r0, r0, #24
+    bic r0, r0, #7
+    ldr r1, =crt0_initial_sp
+    str r0, [r1]
+
+    mov r1, #1                  /* argc */
+    str r1, [r0]
+    ldr r1, =crt0_argv0
+    str r1, [r0, #4]            /* argv[0] */
+    mov r1, #0
+    str r1, [r0, #8]            /* argv[1] = NULL */
+    str r1, [r0, #12]           /* envp[0] = NULL */
+    str r1, [r0, #16]           /* auxv[0].type = AT_NULL */
+    str r1, [r0, #20]           /* auxv[0].value = 0 */
+
+    /* Create B and point it at the archive-provided _start symbol. */
+    mov r0, r10
+    ldr r1, =new_context_path
+    mov r2, #11
+    mov r3, #3
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    mov r0, #3
+    ldr r1, =current_addrspace_path
+    mov r2, #17
+    mov r3, #5
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    ldr r1, =worker_addrspace_config
+    mov r2, #4                  /* A's address-space fd */
+    str r2, [r1]
+    ldr r2, =crt0_initial_sp
+    ldr r2, [r2]
+    str r2, [r1, #4]            /* conventional AAPCS32 initial SP */
+    ldr r2, =_start             /* pulled from libcrt0.a */
+    str r2, [r1, #8]            /* child PC */
+
+    mov r0, #5
+    ldr r1, =worker_addrspace_config
+    mov r2, #12
+    ldr r7, =0x21000004         /* SYS_WRITE: stage the register switch */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_config_failed
+    mov r0, #5
+    ldr r7, =0x20000006         /* SYS_CLOSE commits the prepared state */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_config_failed
+
+    mov r0, #3
+    ldr r1, =start_path
+    mov r2, #5
+    mov r3, #6
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #6
+    ldr r1, =start_payload
+    mov r2, #4
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_start_failed
+    mov r0, #6
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_start_failed
+
+    /* Wait for CRT0 -> relibc_crt0 -> test relibc_start_v1 -> main(). */
+    mov r8, #0
+.Lcrt0_wait:
+    ldr r0, =crt0_complete
+    ldr r1, [r0]
+    ldr r2, =0xC370C0DE
+    cmp r1, r2
+    beq .Lcrt0_completed
+    ldr r2, =0xBAD0C0DE
+    cmp r1, r2
+    beq .Lcrt0_stack_failed
+    add r8, r8, #1
+    ldr r2, =100000
+    cmp r8, r2
+    bhs .Lcrt0_timeout
+    ldr r7, =158                /* SYS_YIELD */
+    svc #0
+    b .Lcrt0_wait
+
+.Lcrt0_completed:
+    ldr r0, =crt0_main_return
+    ldr r1, [r0]
+    cmp r1, #0x37
+    bne .Lcrt0_stack_failed
+    DEBUG_WRITE crt0_stack_message, crt0_stack_message_end
+
+    /* ForceKill B, then prove its CRT0 loop no longer changes the heartbeat. */
+    mov r0, #3
+    ldr r1, =status_path
+    mov r2, #6
+    mov r3, #7
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #7
+    ldr r1, =force_kill_command
+    mov r2, #4
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmp r0, #0
+    blt .Lforcekill_failed
+
+    ldr r0, =crt0_heartbeat
+    ldr r9, [r0]
+    mov r8, #0
+.Lcrt0_freeze:
+    ldr r7, =158                /* SYS_YIELD */
+    svc #0
+    ldr r0, =crt0_heartbeat
+    ldr r1, [r0]
+    cmp r1, r9
+    beq .Lcrt0_stable
+    mov r9, r1
+    mov r8, #0
+    b .Lcrt0_freeze
+.Lcrt0_stable:
+    add r8, r8, #1
+    cmp r8, #64
+    blo .Lcrt0_freeze
+
+    mov r0, #7
+    ldr r7, =0x20000006         /* SYS_CLOSE status handle */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+    mov r0, #3
+    ldr r7, =0x20000006         /* SYS_CLOSE final B context handle */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+    DEBUG_WRITE crt0_child_reaped_message, crt0_child_reaped_message_end
 
     /* Pool the address-space failure test literals before the worker loop. */
     b .Lcreate_worker
@@ -563,6 +720,12 @@ _start:
 .Lproc_start_failed:
     DEBUG_WRITE proc_start_error_message, proc_start_error_message_end
     b .Lhalt
+.Lcrt0_stack_failed:
+    DEBUG_WRITE crt0_stack_error_message, crt0_stack_error_message_end
+    b .Lhalt
+.Lcrt0_timeout:
+    DEBUG_WRITE crt0_timeout_message, crt0_timeout_message_end
+    b .Lhalt
 .Lworker_failed:
     DEBUG_WRITE worker_failed_message, worker_failed_message_end
     b .Lhalt
@@ -663,6 +826,98 @@ worker_counter:
     .word 0
 worker_cycle_count:
     .word 0
+
+/* Minimal test bridge for relibc_start_v1(sp, main), not the full redox-rt. */
+.align 2
+.global relibc_start_v1
+.type relibc_start_v1, %function
+relibc_start_v1:
+    push {r4-r6, lr}            /* 16 bytes keeps AAPCS32 SP 8-byte aligned */
+    mov r4, r0                  /* original initial-stack pointer */
+    mov r5, r1                  /* C main function pointer */
+
+    tst r4, #7
+    bne .Lcrt0_bridge_failed
+    ldr r0, [r4]
+    cmp r0, #1
+    bne .Lcrt0_bridge_failed
+    ldr r1, [r4, #4]
+    ldr r2, =crt0_argv0
+    cmp r1, r2
+    bne .Lcrt0_bridge_failed
+    ldr r0, [r4, #8]
+    cmp r0, #0
+    bne .Lcrt0_bridge_failed
+    ldr r0, [r4, #12]
+    cmp r0, #0
+    bne .Lcrt0_bridge_failed
+    ldr r0, [r4, #16]
+    cmp r0, #0                  /* AT_NULL */
+    bne .Lcrt0_bridge_failed
+    ldr r0, [r4, #20]
+    cmp r0, #0
+    bne .Lcrt0_bridge_failed
+
+    ldr r0, [r4]                /* argc */
+    add r1, r4, #4              /* argv */
+    add r2, r4, #12             /* envp */
+    blx r5
+    ldr r1, =crt0_main_return
+    str r0, [r1]
+    ldr r1, =crt0_complete
+    ldr r2, =0xC370C0DE
+    str r2, [r1]
+    b .Lcrt0_bridge_heartbeat
+
+.Lcrt0_bridge_failed:
+    ldr r1, =crt0_complete
+    ldr r2, =0xBAD0C0DE
+    str r2, [r1]
+
+.Lcrt0_bridge_heartbeat:
+    ldr r0, =crt0_heartbeat
+    ldr r1, [r0]
+    add r1, r1, #1
+    str r1, [r0]
+    ldr r7, =158                /* SYS_YIELD */
+    svc #0
+    b .Lcrt0_bridge_heartbeat
+.size relibc_start_v1, . - relibc_start_v1
+
+.global main
+.type main, %function
+main:
+    push {r4, lr}               /* preserve callee-saved r4; keep SP 8-byte aligned */
+    cmp r0, #1
+    bne .Lcrt0_main_failed
+    ldr r3, [r1]
+    ldr r4, =crt0_argv0
+    cmp r3, r4
+    bne .Lcrt0_main_failed
+    ldr r3, [r1, #4]
+    cmp r3, #0
+    bne .Lcrt0_main_failed
+    ldr r3, [r2]
+    cmp r3, #0
+    bne .Lcrt0_main_failed
+    mov r0, #0x37
+    pop {r4, pc}
+.Lcrt0_main_failed:
+    mvn r0, #0
+    pop {r4, pc}
+.size main, . - main
+
+.align 2
+crt0_initial_sp:
+    .word 0
+crt0_main_return:
+    .word 0
+crt0_complete:
+    .word 0
+crt0_heartbeat:
+    .word 0
+crt0_argv0:
+    .asciz "crt0-smoke"
 
 /* B runs in A's shared address space, with its own stack, yielding per update. */
 .align 2

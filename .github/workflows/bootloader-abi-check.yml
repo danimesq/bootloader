@@ -2,7 +2,7 @@ name: Bootloader ABI, ARMv7 preflight, FDT and memory-map checks
 
 on:
   push:
-    branches: [armv7-kernel-handoff-abi, armv7-forcekill-lifecycle-hardening]
+    branches: [armv7-kernel-handoff-abi, armv7-forcekill-lifecycle-hardening, armv7/relibc-crt0-process-smoke-20261220]
   pull_request:
     branches: [main, master]
     paths:
@@ -116,6 +116,12 @@ jobs:
           # Pin the paired kernel revision for reproducible ABI/QEMU evidence.
           ref: 564acc1b756702447b2fa01fedf5ed70cff76d25
           path: kernel
+      - name: Check out the paired AArch32 CRT0 implementation
+        uses: actions/checkout@v4
+        with:
+          repository: danimesq/relibc
+          ref: armv7/crt0-aarch32-entry-20261220
+          path: relibc
       - name: Install pinned Rust components
         run: rustup component add rust-src --toolchain nightly-2026-05-24
       - name: Check out the pinned initfs image builder
@@ -134,6 +140,9 @@ jobs:
           cargo rustc --bin kernel --manifest-path Cargo.toml --target armv7a-none-eabi --release -Z build-std=core,alloc -Zbuild-std-features=compiler-builtins-mem --features=armv7-forcekill-probe -- -C link-arg=-T -C link-arg=linkers/armv7.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 --emit link=build/armv7/kernel.elf
       - name: Build the production ARMv7 bootloader
         run: make TARGET=armv7a-none-eabi production-loader
+      - name: Build the paired Relibc CRT0 archive for AArch32
+        working-directory: relibc
+        run: cargo +nightly-2026-05-24 build --locked --manifest-path src/crt0/Cargo.toml --target armv7a-none-eabi --release -Z build-std=core
       - name: Install RedoxFS native build dependencies
         run: |
           sudo apt-get update
@@ -151,6 +160,7 @@ jobs:
           QEMU_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu.log
           QEMU_TRACE_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu-trace.log
           INITFS_ARCHIVER: ${{ github.workspace }}/base/target/release/redox-initfs-ar
+          CRT0_LIB: ${{ github.workspace }}/relibc/target/armv7a-none-eabi/release/libcrt0.a
         run: bash scripts/test-armv7-kernel-qemu.sh
       - name: Generate a QEMU DTB with one GIC reg region
         run: bash scripts/create-armv7-malformed-gic-dtb.sh "${{ runner.temp }}/armv7-malformed-gic.dtb"
@@ -164,6 +174,7 @@ jobs:
           QEMU_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu-negative.log
           QEMU_TRACE_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu-negative-trace.log
           INITFS_ARCHIVER: ${{ github.workspace }}/base/target/release/redox-initfs-ar
+          CRT0_LIB: ${{ github.workspace }}/relibc/target/armv7a-none-eabi/release/libcrt0.a
         run: bash scripts/test-armv7-kernel-qemu.sh
       - name: Preserve full-kernel QEMU evidence
         if: always()

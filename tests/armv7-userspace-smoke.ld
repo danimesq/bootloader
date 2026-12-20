@@ -1,6 +1,6 @@
 OUTPUT_FORMAT("elf32-littlearm")
 OUTPUT_ARCH(arm)
-ENTRY(_start)
+ENTRY(armv7_smoke_parent_entry)
 
 PHDRS
 {
@@ -25,11 +25,16 @@ SECTIONS
         *(.rodata .rodata.*)
     } :image
 
+    /* Preserve ABI attributes so CI can inspect the linked ELF. */
+    .ARM.attributes 0 :
+    {
+        KEEP(*(.ARM.attributes))
+    }
+
     /DISCARD/ :
     {
         *(.comment)
         *(.note*)
-        *(.ARM.attributes)
         *(.ARM.exidx*)
         *(.ARM.extab*)
     }
