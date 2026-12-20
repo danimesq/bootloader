@@ -199,8 +199,11 @@ if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
         "ARMV7: KERNEL_ARGS PHYSICAL="
         "ARMV7: EARLY UART READY"
         "ARMV7: PAGE TABLE ACTIVE"
-        "ARMV7: KMAIN ENTERED"
+        "ARMV7: DEVICES INIT"
         "ARMV7: FDT IRQ CONTROLLER INIT REJECTED"
+        "ARMV7: DEVICES READY"
+        "ARMV7: KMAIN HANDOFF"
+        "ARMV7: KMAIN ENTERED"
     )
     failure_markers=(
         "KERNEL PANIC"
@@ -224,13 +227,20 @@ for marker in "${failure_markers[@]}"; do
 done
 
 if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
-    kmain_line="$(grep -n -m1 -F "ARMV7: KMAIN ENTERED" "$QEMU_LOG" | cut -d: -f1)"
+    devices_init_line="$(grep -n -m1 -F "ARMV7: DEVICES INIT" "$QEMU_LOG" | cut -d: -f1)"
     reject_line="$(grep -n -m1 -F "ARMV7: FDT IRQ CONTROLLER INIT REJECTED" "$QEMU_LOG" | cut -d: -f1)"
-    if [[ -z "$kmain_line" || -z "$reject_line" || "$reject_line" -le "$kmain_line" ]]; then
-        echo "ERROR: the malformed GIC DTB was not rejected after KMAIN entry" >&2
+    devices_ready_line="$(grep -n -m1 -F "ARMV7: DEVICES READY" "$QEMU_LOG" | cut -d: -f1)"
+    kmain_handoff_line="$(grep -n -m1 -F "ARMV7: KMAIN HANDOFF" "$QEMU_LOG" | cut -d: -f1)"
+    kmain_line="$(grep -n -m1 -F "ARMV7: KMAIN ENTERED" "$QEMU_LOG" | cut -d: -f1)"
+    if [[ -z "$devices_init_line" || -z "$reject_line" || -z "$devices_ready_line" || -z "$kmain_handoff_line" || -z "$kmain_line" ]] \
+        || [[ "$reject_line" -le "$devices_init_line" ]] \
+        || [[ "$devices_ready_line" -le "$reject_line" ]] \
+        || [[ "$kmain_handoff_line" -le "$devices_ready_line" ]] \
+        || [[ "$kmain_line" -le "$kmain_handoff_line" ]]; then
+        echo "ERROR: the malformed GIC DTB was not rejected inside the device-init window before KMAIN handoff" >&2
         exit 1
     fi
-    echo "PASS: production loader handed off the malformed GIC DTB; the real kernel rejected GIC initialization without panic."
+    echo "PASS: production loader handed off the malformed GIC DTB; the real kernel rejected GIC initialization, continued through device setup and entered KMAIN without panic."
     exit 0
 fi
 
