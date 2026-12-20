@@ -24,7 +24,9 @@ argv, envp)`, checks its result in the parent, then yields until the parent
 terminates the child.
 
 The harness also verifies that the child's heartbeat stops after ForceKill
-and closes the remaining ProcScheme handles.
+and closes the remaining ProcScheme handles. The CRT0 child receives Context
+ID 10; the pre-existing three-worker lifecycle check therefore validates
+IDs 11 through 13.
 
 ## Explicit boundary
 

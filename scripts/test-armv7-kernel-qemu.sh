@@ -406,10 +406,19 @@ assert_reclaimed_fields "ARMV7: UNSCHEDULED CONTEXT RECLAIMED id=7"
 assert_reclaimed_fields "ARMV7: UNSCHEDULED CONTEXT RECLAIMED id=8"
 assert_reclaimed_fields "ARMV7: UNSCHEDULED CONTEXT RECLAIMED id=9"
 
+# The CRT0 child is the next Context (id 10). It must execute through main,
+# release its pages on ForceKill, and be fully reaped before the worker cycles.
+previous_line=0
+require_next "ARMV7: RELIBC AARCH32 CRT0 C-ABI STACK PASSED"
+require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT BEFORE id=10"
+require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT AFTER id=10"
+require_next "ARMV7: RELIBC CRT0 CHILD REAPED"
+
 # Three independent create -> start -> non-self kill -> close cycles. The
 # address-space observer must see A (plus fd 4) still owning the shared space.
+# The CRT0 child consumed id 10, so these worker contexts are ids 11 through 13.
 previous_line=0
-for context_id in 10 11 12; do
+for context_id in 11 12 13; do
     require_next "ARMV7: USERSPACE PROC CONTEXT B STARTED"
     require_next "ARMV7: USERSPACE PROC CONTEXT B COUNTER ADVANCED"
     require_next "ARMV7: USERSPACE PROC CONTEXT B FORCEKILL REQUESTED"
