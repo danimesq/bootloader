@@ -940,6 +940,18 @@ fmap_message_end:
 fmap_stack_message:
     .ascii "ARMV7: USERSPACE FMAP STACK ACCESS PASSED\r\n"
 fmap_stack_message_end:
+crt0_stack_message:
+    .ascii "ARMV7: RELIBC AARCH32 CRT0 C-ABI STACK PASSED\\r\\n"
+crt0_stack_message_end:
+crt0_child_reaped_message:
+    .ascii "ARMV7: RELIBC CRT0 CHILD REAPED\\r\\n"
+crt0_child_reaped_message_end:
+crt0_stack_error_message:
+    .ascii "ARMV7: RELIBC AARCH32 CRT0 INITIAL STACK FAILED\\r\\n"
+crt0_stack_error_message_end:
+crt0_timeout_message:
+    .ascii "ARMV7: RELIBC CRT0 CHILD START TIMEOUT\\r\\n"
+crt0_timeout_message_end:
 fmap_stack_error_message:
     .ascii "ARMV7: USERSPACE FMAP STACK ACCESS FAILED\r\n"
 fmap_stack_error_message_end:

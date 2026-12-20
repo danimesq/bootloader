@@ -188,6 +188,8 @@ failure_markers=(
     "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL RETURNED"
     "KERNEL PANIC"
     "Unhandled ARMv7 data abort"
+    "ARMV7: RELIBC AARCH32 CRT0 INITIAL STACK FAILED"
+    "ARMV7: RELIBC CRT0 CHILD START TIMEOUT"
 )
 
 if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
