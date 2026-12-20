@@ -12,6 +12,7 @@ set -euo pipefail
 : "${INITFS_ARCHIVER:=redox-initfs-ar}"
 : "${ARM_AS:=arm-none-eabi-as}"
 : "${ARM_LD:=arm-none-eabi-ld}"
+: "${CRT0_LIB:?Set CRT0_LIB to the built Relibc AArch32 CRT0 static archive}"
 # Allow the complete kernel's initial LPAE remap and startup path to run
 # under QEMU, including the first real KMAIN handoff.
 : "${QEMU_TIMEOUT:=60s}"
@@ -38,6 +39,7 @@ done
 
 test -s "$KERNEL_ELF"
 test -s "$BOOTLOADER_ELF"
+test -s "$CRT0_LIB"
 mkdir -p "$(dirname "$QEMU_LOG")" "$(dirname "$QEMU_TRACE_LOG")"
 
 work_dir="$(mktemp -d)"
@@ -54,12 +56,17 @@ cp "$KERNEL_ELF" "$root/usr/lib/boot/kernel"
 
 # Build a tiny static ARM ELF that exercises two real userspace contexts and
 # the complete ProcScheme handle lifecycle, including non-self ForceKill.
-"$ARM_AS" -march=armv7-a -o "$work_dir/userspace-smoke.o" \
+"$ARM_AS" -march=armv7-a -mfloat-abi=soft -o "$work_dir/userspace-smoke.o" \
     tests/armv7-userspace-smoke.S
 "$ARM_LD" -T tests/armv7-userspace-smoke.ld \
-    -o "$work_dir/userspace-smoke.elf" "$work_dir/userspace-smoke.o"
+    -o "$work_dir/userspace-smoke.elf" "$work_dir/userspace-smoke.o" "$CRT0_LIB"
 readelf -h "$work_dir/userspace-smoke.elf" | grep -Eq 'Class:[[:space:]]+ELF32'
 readelf -h "$work_dir/userspace-smoke.elf" | grep -Eq 'Machine:[[:space:]]+ARM'
+readelf -A "$work_dir/userspace-smoke.elf" > "$work_dir/userspace-smoke.attributes"
+if grep -Fq "Tag_ABI_VFP_args: VFP registers" "$work_dir/userspace-smoke.attributes"; then
+    echo "ERROR: the initial AArch32 CRT0 smoke must use the base EABI argument convention" >&2
+    exit 1
+fi
 entry="$(readelf -h "$work_dir/userspace-smoke.elf" | awk '/Entry point address:/ { print $4 }')"
 test -n "$entry"
 test "$entry" != "0x0"
@@ -133,6 +140,8 @@ required_markers=(
     "ARMV7: USERSPACE ENTRY SVC WRITE PASSED"
     "ARMV7: USERSPACE SVC FMAP STACK PASSED"
     "ARMV7: USERSPACE FMAP STACK ACCESS PASSED"
+    "ARMV7: RELIBC AARCH32 CRT0 C-ABI STACK PASSED"
+    "ARMV7: RELIBC CRT0 CHILD REAPED"
     "ARMV7: USERSPACE CONTEXT CREATE AFTER INIT FAILPOINT PASSED"
     "ARMV7: USERSPACE CONTEXT CREATE AFTER ADDRSPACE FAILPOINT PASSED"
     "ARMV7: USERSPACE CONTEXT CREATE AFTER REGISTRY FAILPOINT PASSED"
