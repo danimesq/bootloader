@@ -246,3 +246,39 @@ the application entry directly and does not call Linux's
 the data cache and disables the MMU; the I-cache is then disabled as well.
 The H3 loader therefore receives the physical-addressing, MMU/cache-disabled
 entry state required by its startup and memory-discovery code.
+
+
+## 🌈 H3 IRQ/timer follow-up and display ceiling (2026-12-20)
+
+The H3 production handoff and real kernel entry are already verified. The
+latest observed H3 QEMU run, [49452928268](https://github.com/danimesq/bootloader/actions/runs/49452928268),
+reached `ARMV7: KMAIN ENTERED`, completed the userspace SVC/FMAP smoke, and
+successfully attached the staged 128 MiB RedoxFS image.
+
+That run also emitted two important diagnostics before kernel entry:
+
+- `invalid FDT IRQ controller graph: interrupt parent is not an interrupt controller`;
+- `failed to find the ARM timer interrupt parent`.
+
+Therefore, H3 `KMAIN` is a real milestone, but GIC initialization and the
+architected timer are **not yet accepted**. A successful boot job must not
+silently turn those failures into a claim that interrupts or scheduler ticks
+work. The next H3 kernel gate is to make the runtime FDT IRQ graph resolve to
+the H3 GICv2 correctly, then require positive GIC and timer readiness evidence
+and an actual timer interrupt/tick. The H3 QEMU workflow now pins the current
+kernel main commit explicitly so the next run tests the latest merged FDT
+implementation rather than an older kernel revision.
+
+### Display compatibility requirement
+
+The eventual physical Orange Pi One bring-up must never require a 1080p mode.
+Cap the selected HDMI mode at **1280×720 (720p)**, and choose it only when the
+monitor/HDMI-to-VGA adapter EDID advertises it as supported. Otherwise select
+a lower supported mode (for example 1024×576, 800×600 or 640×480). Do not force
+a mode the display did not advertise.
+
+QEMU v8.2.2's `orangepi-pc` model does not emulate HDMI/GPU/display output,
+so this requirement belongs to the physical-board display/firmware and future
+Redox display-driver acceptance plan. Serial/QEMU boot tests remain independent
+of video mode. No monitor should be needed to configure a lower resolution
+during first boot.
