@@ -60,6 +60,9 @@ required_markers=(
     "ARMV7: H3 PRODUCTION LOADER ENTRY"
     "ARMV7: H3 RAM-BACKED REDOXFS ATTACH OK"
     "ARMV7: HANDOFF READY"
+    "ARMV7: ROOT INTERRUPT PARENT RESOLVED"
+    "GICv2 initialized:"
+    "ARMV7: ARCHITECTED TIMER PPI14 READY"
     "ARMV7: KMAIN ENTERED"
 )
 
@@ -74,7 +77,12 @@ if grep -Fq "ORANGEPI_PC_H3_LOADER_LOAD_FAILED" "$QEMU_LOG" \
     || grep -Fq "ORANGEPI_PC_REDOXFS_RAM_LOAD_FAILED" "$QEMU_LOG" \
     || grep -Fq "ORANGEPI_PC_RUNTIME_FDT_COPY_FAILED" "$QEMU_LOG" \
     || grep -Fq "ARMV7: H3 BOOT SETUP FAILED" "$QEMU_LOG" \
-    || grep -Fq "ARMV7: H3 BOOT ARGUMENT ERROR" "$QEMU_LOG"; then
+    || grep -Fq "ARMV7: H3 BOOT ARGUMENT ERROR" "$QEMU_LOG" \
+    || grep -Fq "FDT IRQ parent unresolved:" "$QEMU_LOG" \
+    || grep -Fq "FDT IRQ controller initialization was rejected:" "$QEMU_LOG" \
+    || grep -Fq "ARMV7 root interrupt-parent does not name a registered controller" "$QEMU_LOG" \
+    || grep -Fq "ARM architected timer has no non-secure physical interrupt" "$QEMU_LOG" \
+    || grep -Fq "failed to find the ARM timer interrupt parent" "$QEMU_LOG"; then
     echo "ERROR: the H3 production-loader boot chain failed" >&2
     exit 1
 fi
