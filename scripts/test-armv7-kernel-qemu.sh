@@ -17,6 +17,17 @@ set -euo pipefail
 : "${QEMU_TIMEOUT:=60s}"
 : "${QEMU_LOG:=$PWD/build/armv7-kernel-qemu.log}"
 : "${QEMU_TRACE_LOG:=${QEMU_LOG%.log}-trace.log}"
+: "${QEMU_TEST_MODE:=positive}"
+
+qemu_dtb_args=()
+if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
+    : "${QEMU_DTB:?Set QEMU_DTB to the malformed GIC device tree}"
+    test -s "$QEMU_DTB"
+    qemu_dtb_args=(-dtb "$QEMU_DTB")
+elif [[ "$QEMU_TEST_MODE" != "positive" ]]; then
+    echo "ERROR: unsupported QEMU_TEST_MODE: $QEMU_TEST_MODE" >&2
+    exit 1
+fi
 
 for command in "$QEMU" redoxfs-ar "$INITFS_ARCHIVER" "$ARM_AS" "$ARM_LD" readelf timeout; do
     command -v "$command" >/dev/null 2>&1 || {
@@ -79,6 +90,7 @@ timeout --kill-after=5s "$QEMU_TIMEOUT" "$QEMU" \
     -drive if=none,format=raw,file="$disk",id=redoxfs \
     -device virtio-blk-device,drive=redoxfs \
     -device loader,file="$BOOTLOADER_ELF",cpu-num=0 \
+    "${qemu_dtb_args[@]}" \
     >"$QEMU_LOG" 2>&1 || status=$?
 
 cat "$QEMU_LOG"
@@ -87,11 +99,22 @@ if [[ -s "$QEMU_TRACE_LOG" ]]; then
     tail -n 160 "$QEMU_TRACE_LOG"
 fi
 
-# QEMU is expected to remain running after the kernel enters its scheduler.
-# A timeout is therefore normal; other non-zero exits indicate emulator failure.
-if [[ "$status" -ne 0 && "$status" -ne 124 ]]; then
-    echo "ERROR: QEMU exited unexpectedly with status $status" >&2
-    exit "$status"
+# The valid-DTB test runs into the scheduler. The malformed-DTB test
+# must reach a controlled rejection and remain alive until timeout; an early
+# emulator exit is not accepted as evidence of a no-panic kernel response.
+if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
+    case "$status" in
+        124|137) ;;
+        *)
+            echo "ERROR: malformed-DTB QEMU did not remain alive until timeout (status $status)" >&2
+            exit 1
+            ;;
+    esac
+else
+    if [[ "$status" -ne 0 && "$status" -ne 124 ]]; then
+        echo "ERROR: QEMU exited unexpectedly with status $status" >&2
+        exit "$status"
+    fi
 fi
 
 required_markers=(
@@ -167,6 +190,25 @@ failure_markers=(
     "Unhandled ARMv7 data abort"
 )
 
+if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
+    # This is a separate acceptance contract: production loader and real
+    # kernel must reach KMAIN, reject the truncated GIC reg and avoid panic.
+    required_markers=(
+        "ARMV7: PRODUCTION LOADER ENTRY"
+        "ARMV7: HANDOFF READY"
+        "ARMV7: KERNEL_ARGS PHYSICAL="
+        "ARMV7: EARLY UART READY"
+        "ARMV7: PAGE TABLE ACTIVE"
+        "ARMV7: KMAIN ENTERED"
+        "ARMV7: FDT IRQ CONTROLLER INIT REJECTED"
+    )
+    failure_markers=(
+        "KERNEL PANIC"
+        "Unhandled ARMv7 data abort"
+        "GICv2 initialized:"
+    )
+fi
+
 for marker in "${required_markers[@]}"; do
     if ! grep -Fq "$marker" "$QEMU_LOG"; then
         echo "ERROR: full-kernel QEMU boot did not emit required marker: $marker" >&2
@@ -176,10 +218,21 @@ done
 
 for marker in "${failure_markers[@]}"; do
     if grep -Fq "$marker" "$QEMU_LOG"; then
-        echo "ERROR: full-kernel QEMU userspace smoke reported failure: $marker" >&2
+        echo "ERROR: full-kernel QEMU smoke reported forbidden marker: $marker" >&2
         exit 1
     fi
 done
+
+if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
+    kmain_line="$(grep -n -m1 -F "ARMV7: KMAIN ENTERED" "$QEMU_LOG" | cut -d: -f1)"
+    reject_line="$(grep -n -m1 -F "ARMV7: FDT IRQ CONTROLLER INIT REJECTED" "$QEMU_LOG" | cut -d: -f1)"
+    if [[ -z "$kmain_line" || -z "$reject_line" || "$reject_line" -le "$kmain_line" ]]; then
+        echo "ERROR: the malformed GIC DTB was not rejected after KMAIN entry" >&2
+        exit 1
+    fi
+    echo "PASS: production loader handed off the malformed GIC DTB; the real kernel rejected GIC initialization without panic."
+    exit 0
+fi
 
 count_at_least() {
     local marker="$1"
