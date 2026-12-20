@@ -116,12 +116,13 @@ jobs:
           # Pin the paired kernel revision for reproducible ABI/QEMU evidence.
           ref: 564acc1b756702447b2fa01fedf5ed70cff76d25
           path: kernel
-      - name: Check out the paired AArch32 CRT0 implementation
+      - name: Check out the paired AArch32 CRT0 implementation and its workspace submodules
         uses: actions/checkout@v4
         with:
           repository: danimesq/relibc
           ref: armv7/crt0-aarch32-entry-20261220
           path: relibc
+          submodules: recursive
       - name: Install pinned Rust components
         run: rustup component add rust-src --toolchain nightly-2026-05-24
       - name: Check out the pinned initfs image builder
