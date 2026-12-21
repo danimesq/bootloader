@@ -114,13 +114,13 @@ jobs:
         with:
           repository: danimesq/kernel
           # Pin the paired kernel revision for reproducible ABI/QEMU evidence.
-          ref: 42962e26e4567d47c9b99a3ec93e7b23f2527b08
+          ref: 1b88beac7cc8e84eb4efcc319577f8621b648b97
           path: kernel
       - name: Check out the paired AArch32 CRT0 implementation and its workspace submodules
         uses: actions/checkout@v4
         with:
           repository: danimesq/relibc
-          ref: armv7/crt0-aarch32-entry-20261220
+          ref: b8baa76b294b103cf01dbf851ae8b4ee792683b9
           path: relibc
           submodules: recursive
       - name: Install pinned Rust components

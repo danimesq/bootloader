@@ -714,6 +714,21 @@ armv7_smoke_parent_entry:
     DEBUG_WRITE exec_addrspace_handle_message, exec_addrspace_handle_message_end
 
     /*
+     * Derive a distinct, empty address space from the live address-space
+     * capability. ProcScheme::kdup("empty") creates a new AddrSpaceWrapper
+     * owned by this exact context.
+     */
+    mov r0, #6
+    ldr r1, =addrspace_empty_path
+    mov r2, #5
+    mov r3, #11
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lexec_empty_addrspace_failed
+    DEBUG_WRITE exec_empty_addrspace_message, exec_empty_addrspace_message_end
+
+    /*
      * Negative capability checks use the same real exec selection handle.
      * Rejected requests must leave it usable for the final successful exec.
      */
@@ -788,13 +803,17 @@ armv7_smoke_parent_entry:
     blt .Lclose_failed
     DEBUG_WRITE context_a_handles_closed_message, context_a_handles_closed_message_end
 
-    /* Map the new image page in A's address space, then populate it directly. */
+    /*
+     * Prepare one private RW scratch page in the OLD active address space.
+     * The fixture bytes are copied there while this context can still access
+     * its original mappings.
+     */
     mov r0, #6
-    ldr r1, =exec_new_addrspace_mmap
+    ldr r1, =exec_source_scratch_mmap
     mov r2, #24
     ldr r7, =0x21000004         /* SYS_WRITE */
     svc #0
-    ldr r1, =0x70000000
+    ldr r1, =0x71000000
     cmp r0, r1
     bne .Lexec_mmap_failed
 
@@ -802,7 +821,7 @@ armv7_smoke_parent_entry:
     ldr r2, =EXEC_FIXTURE_SIZE
     cmp r2, #0x1000
     bhi .Lexec_code_too_big
-    ldr r3, =0x70000000
+    ldr r3, =0x71000000
 .Lexec_copy_fixture:
     cmp r2, #0
     beq .Lexec_fixture_copied
@@ -811,13 +830,37 @@ armv7_smoke_parent_entry:
     subs r2, r2, #1
     bne .Lexec_copy_fixture
 .Lexec_fixture_copied:
-    mov r0, #6
+
+    /*
+     * Transfer the owned private page into the independent empty address
+     * space. The kernel rejects the operation with EBUSY if source and
+     * destination are the same AddrSpaceWrapper.
+     */
+    mov r0, #11
+    ldr r1, =exec_target_addrspace_transfer
+    mov r2, #24
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    ldr r1, =0x70000000
+    cmp r0, r1
+    bne .Lexec_transfer_failed
+    DEBUG_WRITE exec_image_transferred_message, exec_image_transferred_message_end
+
+    /* The transferred grant is private/owned, so RW -> RX is permitted. */
+    mov r0, #11
     ldr r1, =exec_new_addrspace_mprotect
     mov r2, #16
     ldr r7, =0x21000004
     svc #0
     cmp r0, #16
     bne .Lexec_protect_failed
+
+    /* The active Context still owns the old address space; drop only its FD. */
+    mov r0, #6
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
 
     /* proc_fd comes from the real kernel Proc authority descriptor. */
     ldr r0, =exec_auxv_proc_fd_value
@@ -831,6 +874,13 @@ armv7_smoke_parent_entry:
     ldr r1, =EXEC_STACK_REQUEST_SIZE
     cmp r0, r1
     bne .Lexec_request_failed
+
+    /* The exec selection owns its Arc now; close the temporary target FD. */
+    mov r0, #11
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
 
     /* Closing this handle installs the new address space and SP/IP. */
     mov r0, #8
@@ -854,6 +904,9 @@ armv7_smoke_parent_entry:
 .Lexec_addrspace_create_failed:
     DEBUG_WRITE exec_addrspace_create_error, exec_addrspace_create_error_end
     b .Lhalt
+.Lexec_empty_addrspace_failed:
+    DEBUG_WRITE exec_empty_addrspace_error, exec_empty_addrspace_error_end
+    b .Lhalt
 .Lexec_bad_capability_result:
     DEBUG_WRITE exec_bad_capability_error_message, exec_bad_capability_error_message_end
     b .Lhalt
@@ -865,6 +918,9 @@ armv7_smoke_parent_entry:
     b .Lhalt
 .Lexec_protect_failed:
     DEBUG_WRITE exec_protect_error_message, exec_protect_error_message_end
+    b .Lhalt
+.Lexec_transfer_failed:
+    DEBUG_WRITE exec_transfer_error_message, exec_transfer_error_message_end
     b .Lhalt
 .Lexec_request_failed:
     DEBUG_WRITE exec_request_error_message, exec_request_error_message_end
@@ -962,6 +1018,8 @@ new_context_path:
     .ascii "new-context"
 addrspace_path:
     .ascii "addrspace"
+addrspace_empty_path:
+    .ascii "empty"
 current_addrspace_path:
     .ascii "current-addrspace"
 start_path:
@@ -1311,15 +1369,34 @@ exec_addrspace_open_error_end:
 exec_addrspace_create_error:
     .ascii "ARMV7: EXEC TEST ADDRESS SPACE HANDLE OPEN FAILED\\r\\n"
 exec_addrspace_create_error_end:
+exec_empty_addrspace_message:
+    .ascii "ARMV7: EXEC TEST EMPTY ADDRESS SPACE READY\r\n"
+exec_empty_addrspace_message_end:
+exec_empty_addrspace_error:
+    .ascii "ARMV7: EXEC TEST EMPTY ADDRESS SPACE OPEN FAILED\r\n"
+exec_empty_addrspace_error_end:
+exec_transfer_error_message:
+    .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC IMAGE PAGE TRANSFER FAILED\r\n"
+exec_transfer_error_message_end:
+exec_image_transferred_message:
+    .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC IMAGE PAGE TRANSFERRED\r\n"
+exec_image_transferred_message_end:
 
 .align 2
-exec_new_addrspace_mmap:
+exec_source_scratch_mmap:
     .word 0                      /* ADDRSPACE_OP_MMAP */
-    .word 0xffffffff             /* anonymous mapping */
+    .word 0xffffffff             /* anonymous mapping in source address space */
     .word 0                      /* file offset */
+    .word 0x71000000             /* source scratch virtual address */
+    .word 0x1000
+    .word 0x0006000e             /* PROT_READ|WRITE|MAP_PRIVATE|FIXED_NOREPLACE */
+exec_target_addrspace_transfer:
+    .word 3                      /* ADDRSPACE_OP_TRANSFER */
+    .word 6                      /* source address-space fd */
+    .word 0x71000000             /* source scratch virtual address */
     .word 0x70000000             /* child virtual address */
     .word 0x1000
-    .word 0x0006000d             /* PROT_READ|WRITE|MAP_SHARED|FIXED_NOREPLACE */
+    .word 0x0006000e             /* PROT_READ|WRITE|MAP_PRIVATE|FIXED_NOREPLACE */
 exec_new_addrspace_mprotect:
     .word 2                      /* ADDRSPACE_OP_MPROTECT */
     .word 0x70000000
@@ -1332,7 +1409,7 @@ exec_stack_request:
     .word 1                      /* EXEC_STACK_VERSION */
     .word 0                      /* flags */
     .word 0                      /* reserved */
-    .word 6                      /* addrspace_fd */
+    .word 11                     /* addrspace_fd: independent empty address space */
     .word 0x70000000             /* entry */
     .word 0x7fff0000             /* stack_top */
     .word 0x00010000             /* stack_size */
