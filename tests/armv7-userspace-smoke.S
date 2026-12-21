@@ -702,16 +702,16 @@ armv7_smoke_parent_entry:
     blt .Lexec_addrspace_open_failed
     DEBUG_WRITE exec_addrspace_open_message, exec_addrspace_open_message_end
 
-    /* Create a fresh address space owned by context A. */
-    mov r0, #4
-    ldr r1, =empty_path
-    mov r2, #5
+    /* Obtain another handle to A's live address space for the exec request. */
+    mov r0, #9
+    ldr r1, =addrspace_path
+    mov r2, #9
     mov r3, #6
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
     blt .Lexec_addrspace_create_failed
-    DEBUG_WRITE exec_new_addrspace_message, exec_new_addrspace_message_end
+    DEBUG_WRITE exec_addrspace_handle_message, exec_addrspace_handle_message_end
 
     /*
      * Negative capability checks use the same real exec selection handle.
@@ -788,7 +788,7 @@ armv7_smoke_parent_entry:
     blt .Lclose_failed
     DEBUG_WRITE context_a_handles_closed_message, context_a_handles_closed_message_end
 
-    /* Map one writable/executable page in the replacement address space. */
+    /* Map the new image page in A's address space, then populate it directly. */
     mov r0, #6
     ldr r1, =exec_new_addrspace_mmap
     mov r2, #24
@@ -798,21 +798,11 @@ armv7_smoke_parent_entry:
     cmp r0, r1
     bne .Lexec_mmap_failed
 
-    /* Borrow the remote page into A's old space to populate it. */
-    mov r0, #6
-    ldr r1, =exec_code_map
-    mov r2, #16
-    ldr r7, =0x21000384         /* SYS_FMAP */
-    svc #0
-    cmp r0, #0
-    blt .Lexec_fmap_failed
-    mov r4, r0
     ldr r1, =exec_fixture_start
-    ldr r2, =exec_fixture_end
-    sub r2, r2, r1
+    ldr r2, =EXEC_FIXTURE_SIZE
     cmp r2, #0x1000
     bhi .Lexec_code_too_big
-    mov r3, r4
+    ldr r3, =0x70000000
 .Lexec_copy_fixture:
     cmp r2, #0
     beq .Lexec_fixture_copied
@@ -869,9 +859,6 @@ armv7_smoke_parent_entry:
     b .Lhalt
 .Lexec_mmap_failed:
     DEBUG_WRITE exec_mmap_error_message, exec_mmap_error_message_end
-    b .Lhalt
-.Lexec_fmap_failed:
-    DEBUG_WRITE exec_fmap_error_message, exec_fmap_error_message_end
     b .Lhalt
 .Lexec_code_too_big:
     DEBUG_WRITE exec_code_too_big_error_message, exec_code_too_big_error_message_end
@@ -1306,9 +1293,9 @@ exec_filetable_open_message_end:
 exec_addrspace_open_message:
     .ascii "ARMV7: EXEC TEST EXEC HANDLE READY\\r\\n"
 exec_addrspace_open_message_end:
-exec_new_addrspace_message:
-    .ascii "ARMV7: EXEC TEST NEW ADDRESS SPACE READY\\r\\n"
-exec_new_addrspace_message_end:
+exec_addrspace_handle_message:
+    .ascii "ARMV7: EXEC TEST ADDRESS SPACE HANDLE READY\\r\\n"
+exec_addrspace_handle_message_end:
 exec_open_via_dup_error:
     .ascii "ARMV7: EXEC TEST OPEN_VIA_DUP FAILED\\r\\n"
 exec_open_via_dup_error_end:
@@ -1322,7 +1309,7 @@ exec_addrspace_open_error:
     .ascii "ARMV7: EXEC TEST EXEC HANDLE OPEN FAILED\\r\\n"
 exec_addrspace_open_error_end:
 exec_addrspace_create_error:
-    .ascii "ARMV7: EXEC TEST NEW ADDRESS SPACE OPEN FAILED\\r\\n"
+    .ascii "ARMV7: EXEC TEST ADDRESS SPACE HANDLE OPEN FAILED\\r\\n"
 exec_addrspace_create_error_end:
 
 .align 2
@@ -1333,11 +1320,6 @@ exec_new_addrspace_mmap:
     .word 0x70000000             /* child virtual address */
     .word 0x1000
     .word 0x0006000d             /* PROT_READ|WRITE|MAP_SHARED|FIXED_NOREPLACE */
-exec_code_map:
-    .word 0x70000000             /* remote offset */
-    .word 0x1000
-    .word 0x00060001             /* PROT_READ|WRITE|MAP_SHARED */
-    .word 0                      /* any parent address */
 exec_new_addrspace_mprotect:
     .word 2                      /* ADDRSPACE_OP_MPROTECT */
     .word 0x70000000
@@ -1575,4 +1557,5 @@ exec_fixture_end:
 .equ EXEC_FIXTURE_FAILED_MESSAGE_SIZE, exec_fixture_failed_message_end - exec_fixture_failed_message
 .equ EXEC_FIXTURE_FORCEKILL_MESSAGE_SIZE, exec_fixture_forcekill_message_end - exec_fixture_forcekill_message
 .equ EXEC_FIXTURE_FORCEKILL_RETURNED_MESSAGE_SIZE, exec_fixture_forcekill_returned_message_end - exec_fixture_forcekill_returned_message
+.equ EXEC_FIXTURE_SIZE, exec_fixture_end - exec_fixture_start
 .size exec_fixture_start, exec_fixture_end - exec_fixture_start
