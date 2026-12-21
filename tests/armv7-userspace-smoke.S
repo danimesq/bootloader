@@ -283,13 +283,128 @@ armv7_smoke_parent_entry:
     DEBUG_WRITE config_cleanup_message, config_cleanup_message_end
 
     /*
-     * Start a second context through the real Relibc CRT0 archive. The first
-     * bootstrap process has no initial stack, so this Proc child receives an
-     * explicitly constructed AAPCS32 argc/argv/envp/auxv stack.
+     * Start a second context through the production Relibc CRT0 and runtime.
+     * The child's filetable is explicitly joined to A's table before its
+     * thread and filetable capabilities are opened.
+     */
+    mov r0, r10
+    ldr r1, =new_context_path
+    mov r2, #11
+    mov r3, #3
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lrelibc_tls_open_failed
+
+    /* Open A's thread-0 and a filetable handle tied to A's real table. */
+    mov r0, #2
+    ldr r1, =thread_zero_path
+    mov r2, #8
+    mov r3, #8
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lrelibc_tls_open_failed
+
+    mov r0, #8
+    ldr r1, =filetable_binary_path
+    mov r2, #16
+    mov r3, #10
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lrelibc_tls_open_failed
+
+    /*
+     * Point B at A's existing FileTable handle, not a copied filetable.
+     * current-filetable changes B's Context.files to the same Arc as A.
+     */
+    mov r0, #3
+    ldr r1, =current_filetable_path
+    mov r2, #17
+    mov r3, #13
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lrelibc_tls_open_failed
+
+    ldr r1, =shared_filetable_fd
+    mov r2, #10
+    str r2, [r1]
+    mov r0, #13
+    ldr r1, =shared_filetable_fd
+    mov r2, #4
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmp r0, #0
+    blt .Lrelibc_tls_config_failed
+    mov r0, #13
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lrelibc_tls_config_failed
+
+    /* Open B's current addrspace, status and start handles. */
+    mov r0, #3
+    ldr r1, =current_addrspace_path
+    mov r2, #17
+    mov r3, #5
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lrelibc_tls_open_failed
+
+    mov r0, #3
+    ldr r1, =status_path
+    mov r2, #6
+    mov r3, #7
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lrelibc_tls_open_failed
+
+    mov r0, #3
+    ldr r1, =start_path
+    mov r2, #5
+    mov r3, #6
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lrelibc_tls_open_failed
+
+    /*
+     * Put the child thread and its filetable-binary sync descriptor straight
+     * into the upper table. relibc_start_v1 can then adopt both capabilities
+     * before FILETABLE has been initialized.
+     */
+    mov r0, #3
+    ldr r1, =thread_zero_path
+    mov r2, #8
+    ldr r3, =upper_thread_fd
+    ldr r3, [r3]
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lrelibc_tls_open_failed
+
+    ldr r0, =upper_thread_fd
+    ldr r0, [r0]
+    ldr r1, =filetable_binary_path
+    mov r2, #16
+    ldr r3, =upper_filetable_fd
+    ldr r3, [r3]
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lrelibc_tls_open_failed
+
+    /*
+     * Build argc/argv/envp followed by the real ELF auxv. Both capability
+     * descriptors are upper-table handles belonging to B's shared filetable.
      */
     ldr r0, =worker_stack_top
     ldr r0, [r0]
-    sub r0, r0, #24
+    sub r0, r0, #128
     bic r0, r0, #7
     ldr r1, =crt0_initial_sp
     str r0, [r1]
@@ -301,139 +416,184 @@ armv7_smoke_parent_entry:
     mov r1, #0
     str r1, [r0, #8]            /* argv[1] = NULL */
     str r1, [r0, #12]           /* envp[0] = NULL */
-    str r1, [r0, #16]           /* auxv[0].type = AT_NULL */
-    str r1, [r0, #20]           /* auxv[0].value = 0 */
 
-    /* Create B and point it at the archive-provided _start symbol. */
-    mov r0, r10
-    ldr r1, =new_context_path
-    mov r2, #11
-    mov r3, #3
-    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
-    svc #0
-    cmp r0, #0
-    blt .Lproc_open_failed
+    mov r1, #3                  /* AT_PHDR */
+    ldr r2, =__phdr_start
+    str r1, [r0, #16]
+    str r2, [r0, #20]
+    mov r1, #4                  /* AT_PHENT */
+    mov r2, #32
+    str r1, [r0, #24]
+    str r2, [r0, #28]
+    mov r1, #5                  /* AT_PHNUM */
+    mov r2, #2
+    str r1, [r0, #32]
+    str r2, [r0, #36]
+    mov r1, #6                  /* AT_PAGESZ */
+    ldr r2, =4096
+    str r1, [r0, #40]
+    str r2, [r0, #44]
+    mov r1, #9                  /* AT_ENTRY */
+    ldr r2, =_start
+    str r1, [r0, #48]
+    str r2, [r0, #52]
+    mov r1, #34                 /* AT_REDOX_INHERITED_SIGIGNMASK */
+    mov r2, #0
+    str r1, [r0, #56]
+    str r2, [r0, #60]
+    mov r1, #36                 /* AT_REDOX_INHERITED_SIGPROCMASK */
+    str r1, [r0, #64]
+    str r2, [r0, #68]
+    mov r1, #40                 /* AT_REDOX_UMASK */
+    mov r2, #18
+    str r1, [r0, #72]
+    str r2, [r0, #76]
+    mov r1, #42                 /* AT_REDOX_THR_FD */
+    ldr r2, =upper_thread_fd
+    ldr r2, [r2]
+    str r1, [r0, #80]
+    str r2, [r0, #84]
+    mov r1, #45                 /* AT_REDOX_FILETABLE_FD */
+    ldr r2, =upper_filetable_fd
+    ldr r2, [r2]
+    str r1, [r0, #88]
+    str r2, [r0, #92]
+    mov r1, #0                  /* AT_NULL */
+    str r1, [r0, #96]
+    str r1, [r0, #100]
 
-    mov r0, #3
-    ldr r1, =current_addrspace_path
-    mov r2, #17
-    mov r3, #5
-    ldr r7, =0x201003dc
-    svc #0
-    cmp r0, #0
-    blt .Lproc_open_failed
-
+    /* Configure B's address space, SP and the real archive-provided _start. */
     ldr r1, =worker_addrspace_config
-    mov r2, #4                  /* A's address-space fd */
+    mov r2, #4                  /* A's shared address-space descriptor */
     str r2, [r1]
     ldr r2, =crt0_initial_sp
     ldr r2, [r2]
-    str r2, [r1, #4]            /* conventional AAPCS32 initial SP */
-    ldr r2, =_start             /* pulled from libcrt0.a */
-    str r2, [r1, #8]            /* child PC */
+    str r2, [r1, #4]
+    ldr r2, =_start
+    str r2, [r1, #8]
 
     mov r0, #5
     ldr r1, =worker_addrspace_config
     mov r2, #12
-    ldr r7, =0x21000004         /* SYS_WRITE: stage the register switch */
+    ldr r7, =0x21000004         /* SYS_WRITE: prepare the register switch */
     svc #0
     cmp r0, #0
-    blt .Lproc_config_failed
+    blt .Lrelibc_tls_config_failed
     mov r0, #5
-    ldr r7, =0x20000006         /* SYS_CLOSE commits the prepared state */
+    ldr r7, =0x20000006         /* SYS_CLOSE commits the staged state */
     svc #0
     cmp r0, #0
-    blt .Lproc_config_failed
+    blt .Lrelibc_tls_config_failed
 
-    mov r0, #3
-    ldr r1, =start_path
-    mov r2, #5
-    mov r3, #6
-    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
-    svc #0
-    cmp r0, #0
-    blt .Lproc_open_failed
     mov r0, #6
     ldr r1, =start_payload
     mov r2, #4
-    ldr r7, =0x21000004         /* SYS_WRITE */
+    ldr r7, =0x21000004         /* SYS_WRITE: start B at production _start */
     svc #0
     cmp r0, #0
-    blt .Lproc_start_failed
+    blt .Lrelibc_tls_start_failed
     mov r0, #6
-    ldr r7, =0x20000006         /* SYS_CLOSE */
+    ldr r7, =0x20000006
     svc #0
     cmp r0, #0
-    blt .Lproc_start_failed
+    blt .Lrelibc_tls_start_failed
 
-    /* Wait for CRT0 -> relibc_crt0 -> test relibc_start_v1 -> main(). */
+    /* Wait for the real relibc_start_v1 -> ld_so::init -> __tls_get_addr path. */
     mov r8, #0
-.Lcrt0_wait:
-    ldr r0, =crt0_complete
+.Lrelibc_tls_wait:
+    ldr r0, =armv7_relibc_tls_result
     ldr r1, [r0]
-    ldr r2, =0xC370C0DE
+    ldr r2, =0xC0DEF00D
     cmp r1, r2
-    beq .Lcrt0_completed
-    ldr r2, =0xBAD0C0DE
-    cmp r1, r2
-    beq .Lcrt0_stack_failed
+    beq .Lrelibc_tls_passed
+    ldr r2, =0xFFFF0000
+    and r2, r1, r2
+    ldr r3, =0xBAD00000
+    cmp r2, r3
+    beq .Lrelibc_tls_failed
     add r8, r8, #1
-    ldr r2, =100000
+    ldr r2, =1000000
     cmp r8, r2
-    bhs .Lcrt0_timeout
+    bhs .Lrelibc_tls_timeout
     ldr r7, =158                /* SYS_YIELD */
     svc #0
-    b .Lcrt0_wait
+    b .Lrelibc_tls_wait
 
-.Lcrt0_completed:
-    ldr r0, =crt0_main_return
-    ldr r1, [r0]
-    cmp r1, #0x37
-    bne .Lcrt0_stack_failed
-    DEBUG_WRITE crt0_stack_message, crt0_stack_message_end
+.Lrelibc_tls_passed:
+    DEBUG_WRITE relibc_tls_success_message, relibc_tls_success_message_end
+    b .Lrelibc_tls_forcekill
 
-    /* ForceKill B, then prove its CRT0 loop no longer changes the heartbeat. */
-    mov r0, #3
-    ldr r1, =status_path
-    mov r2, #6
-    mov r3, #7
-    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
-    svc #0
-    cmp r0, #0
-    blt .Lproc_open_failed
+.Lrelibc_tls_failed:
+    DEBUG_WRITE relibc_tls_failure_message, relibc_tls_failure_message_end
+    b .Lrelibc_tls_forcekill
+
+.Lrelibc_tls_timeout:
+    DEBUG_WRITE relibc_tls_timeout_message, relibc_tls_timeout_message_end
+    b .Lrelibc_tls_forcekill
+
+.Lrelibc_tls_forcekill:
+    /* The C payload updates a heartbeat while alive; ForceKill must freeze it. */
     mov r0, #7
     ldr r1, =force_kill_command
     mov r2, #4
-    ldr r7, =0x21000004         /* SYS_WRITE */
+    ldr r7, =0x21000004         /* SYS_WRITE: ContextVerb::ForceKill */
     svc #0
     cmp r0, #0
     blt .Lforcekill_failed
 
-    ldr r0, =crt0_heartbeat
+    ldr r0, =armv7_relibc_tls_heartbeat
     ldr r9, [r0]
     mov r8, #0
-.Lcrt0_freeze:
+.Lrelibc_tls_freeze:
     ldr r7, =158                /* SYS_YIELD */
     svc #0
-    ldr r0, =crt0_heartbeat
+    ldr r0, =armv7_relibc_tls_heartbeat
     ldr r1, [r0]
     cmp r1, r9
-    beq .Lcrt0_stable
+    beq .Lrelibc_tls_stable
     mov r9, r1
     mov r8, #0
-    b .Lcrt0_freeze
-.Lcrt0_stable:
+    b .Lrelibc_tls_freeze
+.Lrelibc_tls_stable:
     add r8, r8, #1
     cmp r8, #64
-    blo .Lcrt0_freeze
+    blo .Lrelibc_tls_freeze
 
+    /* Reap the child and release its shared-table handles. */
     mov r0, #7
-    ldr r7, =0x20000006         /* SYS_CLOSE status handle */
+    ldr r7, =0x20000006
     svc #0
     cmp r0, #0
     blt .Lclose_failed
+
     mov r0, #3
-    ldr r7, =0x20000006         /* SYS_CLOSE final B context handle */
+    ldr r7, =0x20000006         /* drop B's Proc context handle */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    ldr r0, =upper_filetable_fd
+    ldr r0, [r0]
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    ldr r0, =upper_thread_fd
+    ldr r0, [r0]
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    mov r0, #10
+    ldr r7, =0x20000006         /* A's filetable-binary handle */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    mov r0, #8
+    ldr r7, =0x20000006         /* A's thread-0 handle */
     svc #0
     cmp r0, #0
     blt .Lclose_failed
