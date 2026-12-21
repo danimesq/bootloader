@@ -1275,13 +1275,13 @@ crt0_child_reaped_message:
     .ascii "ARMV7: RELIBC CRT0 CHILD REAPED\r\n"
 crt0_child_reaped_message_end:
 relibc_tls_success_message:
-    .ascii "ARMV7: PRODUCTION RELIBC TLS DTV PASSED\\r\\n"
+    .ascii "ARMV7: PRODUCTION RELIBC TLS DTV PASSED\r\n"
 relibc_tls_success_message_end:
 relibc_tls_failure_message:
-    .ascii "ARMV7: PRODUCTION RELIBC TLS DTV FAILED\\r\\n"
+    .ascii "ARMV7: PRODUCTION RELIBC TLS DTV FAILED\r\n"
 relibc_tls_failure_message_end:
 relibc_tls_timeout_message:
-    .ascii "ARMV7: PRODUCTION RELIBC TLS DTV TIMEOUT\\r\\n"
+    .ascii "ARMV7: PRODUCTION RELIBC TLS DTV TIMEOUT\r\n"
 relibc_tls_timeout_message_end:
 crt0_stack_error_message:
     .ascii "ARMV7: RELIBC AARCH32 CRT0 INITIAL STACK FAILED\r\n"
@@ -1434,34 +1434,34 @@ exec_close_returned_error_message:
     .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC SWITCH DID NOT OCCUR\r\n"
 exec_close_returned_error_message_end:
 exec_open_via_dup_message:
-    .ascii "ARMV7: EXEC TEST OPEN_VIA_DUP READY\\r\\n"
+    .ascii "ARMV7: EXEC TEST OPEN_VIA_DUP READY\r\n"
 exec_open_via_dup_message_end:
 exec_status_open_message:
-    .ascii "ARMV7: EXEC TEST STATUS READY\\r\\n"
+    .ascii "ARMV7: EXEC TEST STATUS READY\r\n"
 exec_status_open_message_end:
 exec_filetable_open_message:
-    .ascii "ARMV7: EXEC TEST FILETABLE READY\\r\\n"
+    .ascii "ARMV7: EXEC TEST FILETABLE READY\r\n"
 exec_filetable_open_message_end:
 exec_addrspace_open_message:
-    .ascii "ARMV7: EXEC TEST EXEC HANDLE READY\\r\\n"
+    .ascii "ARMV7: EXEC TEST EXEC HANDLE READY\r\n"
 exec_addrspace_open_message_end:
 exec_addrspace_handle_message:
-    .ascii "ARMV7: EXEC TEST ADDRESS SPACE HANDLE READY\\r\\n"
+    .ascii "ARMV7: EXEC TEST ADDRESS SPACE HANDLE READY\r\n"
 exec_addrspace_handle_message_end:
 exec_open_via_dup_error:
-    .ascii "ARMV7: EXEC TEST OPEN_VIA_DUP FAILED\\r\\n"
+    .ascii "ARMV7: EXEC TEST OPEN_VIA_DUP FAILED\r\n"
 exec_open_via_dup_error_end:
 exec_status_open_error:
-    .ascii "ARMV7: EXEC TEST STATUS OPEN FAILED\\r\\n"
+    .ascii "ARMV7: EXEC TEST STATUS OPEN FAILED\r\n"
 exec_status_open_error_end:
 exec_filetable_open_error:
-    .ascii "ARMV7: EXEC TEST FILETABLE OPEN FAILED\\r\\n"
+    .ascii "ARMV7: EXEC TEST FILETABLE OPEN FAILED\r\n"
 exec_filetable_open_error_end:
 exec_addrspace_open_error:
-    .ascii "ARMV7: EXEC TEST EXEC HANDLE OPEN FAILED\\r\\n"
+    .ascii "ARMV7: EXEC TEST EXEC HANDLE OPEN FAILED\r\n"
 exec_addrspace_open_error_end:
 exec_addrspace_create_error:
-    .ascii "ARMV7: EXEC TEST ADDRESS SPACE HANDLE OPEN FAILED\\r\\n"
+    .ascii "ARMV7: EXEC TEST ADDRESS SPACE HANDLE OPEN FAILED\r\n"
 exec_addrspace_create_error_end:
 exec_empty_addrspace_message:
     .ascii "ARMV7: EXEC TEST EMPTY ADDRESS SPACE READY\r\n"
