@@ -1,50 +1,79 @@
-# AArch32 Relibc CRT0 process smoke
+# AArch32 production Relibc CRT0 and TLS DTV smoke
 
-## What this exercises
+## What the fixture boots
 
-The QEMU virt acceptance fixture now links the actual `libcrt0.a` built by
-the paired Relibc branch. Its parent userspace harness creates a separate
-ProcScheme context, maps it into the parent's address space, and installs a
-prepared AAPCS32 initial stack before starting it at the archive-owned
-`_start` symbol.
+The Orange Pi PC QEMU initfs payload links:
 
-The child stack contains:
+- the real `libcrt0.a` from the paired `danimesq/relibc` branch;
+- the production `librelibc.a` built for the AArch32 Redox target with
+  `redox_rt_proc` disabled for the bootstrap-only process;
+- a C payload with an initialized `.tdata` TLS variable and a zero-filled
+  `.tbss` TLS variable.
 
-1. `argc = 1`;
-2. `argv[0]` pointing at `crt0-smoke`;
-3. the terminating null pointer for `argv`;
-4. an empty, null-terminated `envp`;
-5. an auxiliary vector terminated by `(AT_NULL, 0)`.
+There is no test implementation of `relibc_start_v1`. The child starts at
+the archive-owned `_start` and enters the real `relibc_start_v1`,
+`ld_so::init`, static TCB initialization and `__tls_get_addr` code.
 
-The real CRT0 preserves the incoming SP, aligns the active stack for the
-AAPCS32 call boundary, and calls `relibc_crt0`. The fixture supplies a
-test-only `relibc_start_v1` bridge with the same C signature expected by the
-CRT0 crate. That bridge checks the stack layout, calls a test `main(argc,
-argv, envp)`, checks its result in the parent, then yields until the parent
-terminates the child.
+## Process and capability setup
 
-The harness also verifies that the child's heartbeat stops after ForceKill
-and closes the remaining ProcScheme handles. The CRT0 child receives Context
-ID 10; the pre-existing three-worker lifecycle check therefore validates
-IDs 11 through 13.
+The assembly parent creates a separate ProcScheme context and shares its
+existing filetable with the child through the real `current-filetable`
+handle. It opens the child's `thread-0` and `filetable-binary` handles
+directly into the upper descriptor table, then passes them as
+`AT_REDOX_THR_FD` and `AT_REDOX_FILETABLE_FD`.
 
-## Explicit boundary
+The child receives an AAPCS32-aligned initial stack containing:
 
-This is a real execution of the Relibc CRT0 archive and its ARM `_start`
-symbol in a real AArch32 user context. It validates the stack handoff, public
-C-call boundary and child lifecycle.
+- `argc = 1`, `argv[0]`, and terminated `argv` / `envp`;
+- `AT_PHDR`, `AT_PHENT`, `AT_PHNUM`, `AT_PAGESZ`, and `AT_ENTRY`;
+- the inherited signal masks and umask;
+- the real upper-table thread and filetable capability descriptors;
+- the terminating `(AT_NULL, 0)` entry.
 
-The `relibc_start_v1` bridge is a test fixture, not the production
-`relibc/src/start.rs` implementation. The ARM backend for `redox-rt`,
-a Redox userspace target/sysroot, initial process construction from exec,
-thread/filetable auxiliary-vector setup, dynamic linking and full libc startup
-remain separate work. The kernel's first initfs bootstrap context still starts
-without a stack and is intentionally not passed directly to CRT0.
+The linker script emits a `PT_LOAD` plus a `PT_TLS` program header. The
+C fixture deliberately puts `armv7_tls_dtv_probe` at the start of the first
+TLS image, followed by a `.tbss` variable.
 
-## CI
+## Guest-side TLS assertions
 
-The bootloader workflow checks out the paired Relibc CRT0 branch, builds the
-archive for Rust's existing `armv7a-none-eabi` target, links it into the
-static smoke ELF, and executes the child process under QEMU Cortex-A7. The
-linked ELF retains `.ARM.attributes` so its procedure-call ABI can be
-inspected; the initial smoke rejects VFP-register argument passing.
+The production child verifies all of the following before publishing its
+success marker:
+
+1. The incoming stack is 8-byte aligned and `argc` is one.
+2. TPIDRURW contains a non-zero TCB allocation base.
+3. `__tls_get_addr({ module: 1, offset: 0 })` returns exactly
+   `TP + 4096`.
+4. That DTV entry equals the address of the first `.tdata` TLS variable.
+5. The initialized TLS value is copied from the ELF `PT_TLS` image.
+6. The `.tbss` TLS variable is zero-filled.
+7. A second `__tls_get_addr` lookup using the symbol's module-relative
+   offset resolves to the same variable address.
+8. Writes through the resolved pointer and through the C TLS lvalue agree.
+
+The child then increments a shared heartbeat while yielding. The parent
+requires the exact success marker, issues ProcScheme `ForceKill`, verifies
+that the heartbeat stops, and closes the child capabilities.
+
+## CI build and execution
+
+The bootloader workflow checks out the exact ReLibc revision whose AArch32
+CI has passed, builds the production `librelibc.a` and `libcrt0.a`, compiles
+the C TLS probe with the AArch32 local-exec TLS model, and links the complete
+ELF with the `PT_TLS` program header. The initfs archive is then booted by
+the Allwinner H3 Orange Pi PC machine in QEMU.
+
+The QEMU verifier requires both
+`ARMV7: PRODUCTION RELIBC TLS DTV PASSED` and
+`ARMV7: RELIBC CRT0 CHILD REAPED`. A host fixture or cross-compilation
+success is not accepted as a substitute for this guest-side execution.
+
+## Deliberate scope boundary
+
+This smoke proves the first executable's initial static TLS module on the
+production AArch32 Redox startup path, including the TCB base, DTV entry,
+initialized TLS, TLS BSS, `__tls_get_addr`, and child lifecycle.
+
+It does not yet prove lazy TLS allocation from a subsequently `dlopen`'ed
+DSO, C++ dynamic TLS initialization, TLS alignment above 16 bytes, or dynamic
+TLSDESC relocation execution in a Redox guest. Those remain separate
+acceptance gates.
