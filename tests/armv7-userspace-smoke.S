@@ -294,7 +294,7 @@ armv7_smoke_parent_entry:
     ldr r7, =0x201003dc         /* SYS_DUP_INTO */
     svc #0
     cmp r0, #0
-    blt .Lrelibc_tls_open_failed
+    blt .Lproc_open_failed
 
     /* Open A's thread-0 and a filetable handle tied to A's real table. */
     mov r0, #2
@@ -304,7 +304,7 @@ armv7_smoke_parent_entry:
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
-    blt .Lrelibc_tls_open_failed
+    blt .Lproc_open_failed
 
     mov r0, #8
     ldr r1, =filetable_binary_path
@@ -313,7 +313,7 @@ armv7_smoke_parent_entry:
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
-    blt .Lrelibc_tls_open_failed
+    blt .Lproc_open_failed
 
     /*
      * Point B at A's existing FileTable handle, not a copied filetable.
@@ -326,7 +326,7 @@ armv7_smoke_parent_entry:
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
-    blt .Lrelibc_tls_open_failed
+    blt .Lproc_open_failed
 
     ldr r1, =shared_filetable_fd
     mov r2, #10
@@ -337,12 +337,12 @@ armv7_smoke_parent_entry:
     ldr r7, =0x21000004         /* SYS_WRITE */
     svc #0
     cmp r0, #0
-    blt .Lrelibc_tls_config_failed
+    blt .Lproc_config_failed
     mov r0, #13
     ldr r7, =0x20000006         /* SYS_CLOSE */
     svc #0
     cmp r0, #0
-    blt .Lrelibc_tls_config_failed
+    blt .Lproc_config_failed
 
     /* Open B's current addrspace, status and start handles. */
     mov r0, #3
@@ -352,7 +352,7 @@ armv7_smoke_parent_entry:
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
-    blt .Lrelibc_tls_open_failed
+    blt .Lproc_open_failed
 
     mov r0, #3
     ldr r1, =status_path
@@ -361,7 +361,7 @@ armv7_smoke_parent_entry:
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
-    blt .Lrelibc_tls_open_failed
+    blt .Lproc_open_failed
 
     mov r0, #3
     ldr r1, =start_path
@@ -370,7 +370,7 @@ armv7_smoke_parent_entry:
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
-    blt .Lrelibc_tls_open_failed
+    blt .Lproc_open_failed
 
     /*
      * Put the child thread and its filetable-binary sync descriptor straight
@@ -385,7 +385,7 @@ armv7_smoke_parent_entry:
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
-    blt .Lrelibc_tls_open_failed
+    blt .Lproc_open_failed
 
     ldr r0, =upper_thread_fd
     ldr r0, [r0]
@@ -396,7 +396,7 @@ armv7_smoke_parent_entry:
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
-    blt .Lrelibc_tls_open_failed
+    blt .Lproc_open_failed
 
     /*
      * Build argc/argv/envp followed by the real ELF auxv. Both capability
@@ -478,12 +478,12 @@ armv7_smoke_parent_entry:
     ldr r7, =0x21000004         /* SYS_WRITE: prepare the register switch */
     svc #0
     cmp r0, #0
-    blt .Lrelibc_tls_config_failed
+    blt .Lproc_config_failed
     mov r0, #5
     ldr r7, =0x20000006         /* SYS_CLOSE commits the staged state */
     svc #0
     cmp r0, #0
-    blt .Lrelibc_tls_config_failed
+    blt .Lproc_config_failed
 
     mov r0, #6
     ldr r1, =start_payload
@@ -491,12 +491,12 @@ armv7_smoke_parent_entry:
     ldr r7, =0x21000004         /* SYS_WRITE: start B at production _start */
     svc #0
     cmp r0, #0
-    blt .Lrelibc_tls_start_failed
+    blt .Lproc_start_failed
     mov r0, #6
     ldr r7, =0x20000006
     svc #0
     cmp r0, #0
-    blt .Lrelibc_tls_start_failed
+    blt .Lproc_start_failed
 
     /* Wait for the real relibc_start_v1 -> ld_so::init -> __tls_get_addr path. */
     mov r8, #0
@@ -561,39 +561,39 @@ armv7_smoke_parent_entry:
 
     /* Reap the child and release its shared-table handles. */
     mov r0, #7
-    ldr r7, =0x20000006
-    svc #0
-    cmp r0, #0
-    blt .Lclose_failed
-
-    mov r0, #3
-    ldr r7, =0x20000006         /* drop B's Proc context handle */
+    ldr r7, =0x20000006         /* close B status handle */
     svc #0
     cmp r0, #0
     blt .Lclose_failed
 
     ldr r0, =upper_filetable_fd
     ldr r0, [r0]
-    ldr r7, =0x20000006
+    ldr r7, =0x20000006         /* close B's upper filetable-binary handle */
     svc #0
     cmp r0, #0
     blt .Lclose_failed
 
     ldr r0, =upper_thread_fd
     ldr r0, [r0]
-    ldr r7, =0x20000006
+    ldr r7, =0x20000006         /* close B's upper thread-0 handle */
     svc #0
     cmp r0, #0
     blt .Lclose_failed
 
     mov r0, #10
-    ldr r7, =0x20000006         /* A's filetable-binary handle */
+    ldr r7, =0x20000006         /* close A's filetable-binary handle */
     svc #0
     cmp r0, #0
     blt .Lclose_failed
 
     mov r0, #8
-    ldr r7, =0x20000006         /* A's thread-0 handle */
+    ldr r7, =0x20000006         /* close A's thread-0 handle */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    mov r0, #3
+    ldr r7, =0x20000006         /* drop B's final Proc context handle */
     svc #0
     cmp r0, #0
     blt .Lclose_failed
@@ -1176,6 +1176,10 @@ cur_context_path:
     .ascii "cur-context"
 new_context_path:
     .ascii "new-context"
+thread_zero_path:
+    .ascii "thread-0"
+current_filetable_path:
+    .ascii "current-filetable"
 addrspace_path:
     .ascii "addrspace"
 addrspace_empty_path:
@@ -1225,102 +1229,23 @@ invalid_addrspace_config:
     .word 0
 worker_stack_top:
     .word 0
+shared_filetable_fd:
+    .word 0
+upper_thread_fd:
+    .word 0x4000000B             /* UPPER_FDTBL_TAG | 11 */
+upper_filetable_fd:
+    .word 0x4000000C             /* UPPER_FDTBL_TAG | 12 */
 worker_counter:
     .word 0
 worker_cycle_count:
     .word 0
 
-/* Minimal test bridge for relibc_start_v1(sp, main), not the full redox-rt. */
-.align 2
-.global relibc_start_v1
-.type relibc_start_v1, %function
-relibc_start_v1:
-    push {r4-r6, lr}            /* 16 bytes keeps AAPCS32 SP 8-byte aligned */
-    mov r4, r0                  /* original initial-stack pointer */
-    mov r5, r1                  /* C main function pointer */
-
-    tst r4, #7
-    bne .Lcrt0_bridge_failed
-    ldr r0, [r4]
-    cmp r0, #1
-    bne .Lcrt0_bridge_failed
-    ldr r1, [r4, #4]
-    ldr r2, =crt0_argv0
-    cmp r1, r2
-    bne .Lcrt0_bridge_failed
-    ldr r0, [r4, #8]
-    cmp r0, #0
-    bne .Lcrt0_bridge_failed
-    ldr r0, [r4, #12]
-    cmp r0, #0
-    bne .Lcrt0_bridge_failed
-    ldr r0, [r4, #16]
-    cmp r0, #0                  /* AT_NULL */
-    bne .Lcrt0_bridge_failed
-    ldr r0, [r4, #20]
-    cmp r0, #0
-    bne .Lcrt0_bridge_failed
-
-    ldr r0, [r4]                /* argc */
-    add r1, r4, #4              /* argv */
-    add r2, r4, #12             /* envp */
-    blx r5
-    ldr r1, =crt0_main_return
-    str r0, [r1]
-    ldr r1, =crt0_complete
-    ldr r2, =0xC370C0DE
-    str r2, [r1]
-    b .Lcrt0_bridge_heartbeat
-
-.Lcrt0_bridge_failed:
-    ldr r1, =crt0_complete
-    ldr r2, =0xBAD0C0DE
-    str r2, [r1]
-
-.Lcrt0_bridge_heartbeat:
-    ldr r0, =crt0_heartbeat
-    ldr r1, [r0]
-    add r1, r1, #1
-    str r1, [r0]
-    ldr r7, =158                /* SYS_YIELD */
-    svc #0
-    b .Lcrt0_bridge_heartbeat
-.size relibc_start_v1, . - relibc_start_v1
-
-.global main
-.type main, %function
-main:
-    push {r4, lr}               /* preserve callee-saved r4; keep SP 8-byte aligned */
-    cmp r0, #1
-    bne .Lcrt0_main_failed
-    ldr r3, [r1]
-    ldr r4, =crt0_argv0
-    cmp r3, r4
-    bne .Lcrt0_main_failed
-    ldr r3, [r1, #4]
-    cmp r3, #0
-    bne .Lcrt0_main_failed
-    ldr r3, [r2]
-    cmp r3, #0
-    bne .Lcrt0_main_failed
-    mov r0, #0x37
-    pop {r4, pc}
-.Lcrt0_main_failed:
-    mvn r0, #0
-    pop {r4, pc}
-.size main, . - main
-
 .align 2
 crt0_initial_sp:
     .word 0
-crt0_main_return:
-    .word 0
-crt0_complete:
-    .word 0
-crt0_heartbeat:
-    .word 0
 crt0_argv0:
-    .asciz "crt0-smoke"
+    .asciz "relibc-tls-smoke"
+
 
 /* B runs in A's shared address space, with its own stack, yielding per update. */
 .align 2
@@ -1349,6 +1274,15 @@ crt0_stack_message_end:
 crt0_child_reaped_message:
     .ascii "ARMV7: RELIBC CRT0 CHILD REAPED\r\n"
 crt0_child_reaped_message_end:
+relibc_tls_success_message:
+    .ascii "ARMV7: PRODUCTION RELIBC TLS DTV PASSED\\r\\n"
+relibc_tls_success_message_end:
+relibc_tls_failure_message:
+    .ascii "ARMV7: PRODUCTION RELIBC TLS DTV FAILED\\r\\n"
+relibc_tls_failure_message_end:
+relibc_tls_timeout_message:
+    .ascii "ARMV7: PRODUCTION RELIBC TLS DTV TIMEOUT\\r\\n"
+relibc_tls_timeout_message_end:
 crt0_stack_error_message:
     .ascii "ARMV7: RELIBC AARCH32 CRT0 INITIAL STACK FAILED\r\n"
 crt0_stack_error_message_end:
