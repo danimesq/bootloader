@@ -1598,20 +1598,12 @@ exec_fixture_entry:
     EXEC_STAGE exec_stage_auxv_end, exec_stage_auxv_end_end
 
     /* Report success through the inherited debug descriptor. */
-    mov r0, #1
-    adr r1, exec_fixture_success_message
-    ldr r2, =EXEC_FIXTURE_SUCCESS_MESSAGE_SIZE
-    ldr r7, =0x21000004         /* SYS_WRITE */
-    svc #0
+    EXEC_STAGE exec_fixture_success_message, exec_fixture_success_message_end
     ldr r3, =EXEC_FIXTURE_SUCCESS_MESSAGE_SIZE
     cmp r0, r3
     bne .Lexec_fixture_failed
 
-    mov r0, #1
-    adr r1, exec_fixture_forcekill_message
-    ldr r2, =EXEC_FIXTURE_FORCEKILL_MESSAGE_SIZE
-    ldr r7, =0x21000004
-    svc #0
+    EXEC_STAGE exec_fixture_forcekill_message, exec_fixture_forcekill_message_end
 
     /* Preserve the original final self-ForceKill lifecycle assertion. */
     mov r0, #5
@@ -1620,19 +1612,11 @@ exec_fixture_entry:
     ldr r7, =0x21000004
     svc #0
 
-    mov r0, #1
-    adr r1, exec_fixture_forcekill_returned_message
-    ldr r2, =EXEC_FIXTURE_FORCEKILL_RETURNED_MESSAGE_SIZE
-    ldr r7, =0x21000004
-    svc #0
+    EXEC_STAGE exec_fixture_forcekill_returned_message, exec_fixture_forcekill_returned_message_end
     b .Lexec_fixture_halt
 
 .Lexec_fixture_failed:
-    mov r0, #1
-    adr r1, exec_fixture_failed_message
-    ldr r2, =EXEC_FIXTURE_FAILED_MESSAGE_SIZE
-    ldr r7, =0x21000004
-    svc #0
+    EXEC_STAGE exec_fixture_failed_message, exec_fixture_failed_message_end
 .Lexec_fixture_halt:
     b .Lexec_fixture_halt
 
