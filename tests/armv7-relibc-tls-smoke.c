@@ -22,8 +22,9 @@ __thread volatile u32 armv7_tls_dtv_probe
 __thread volatile u32 armv7_tls_bss_probe
     __attribute__((section(".tbss.000"), used));
 
-/* Shared with the assembly parent, which waits for this status word. */
+/* Shared with the assembly parent, which observes and reaps this child. */
 volatile u32 armv7_relibc_tls_result;
+volatile u32 armv7_relibc_tls_heartbeat;
 
 static const char success_message[] =
     "ARMV7: PRODUCTION RELIBC TLS DTV PASSED\r\n";
@@ -44,6 +45,7 @@ static usize read_thread_pointer(void) {
 static __attribute__((noreturn)) void wait_for_parent(void) {
     /* Keep the child alive until the parent observes the result and ForceKills it. */
     for (;;) {
+        ++armv7_relibc_tls_heartbeat;
         __asm__ volatile(
             "mov r7, #158\n\t"
             "svc #0"
