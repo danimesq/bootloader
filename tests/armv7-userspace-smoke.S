@@ -668,7 +668,8 @@ armv7_smoke_parent_entry:
     ldr r7, =0x201003dc         /* SYS_DUP_INTO */
     svc #0
     cmp r0, #0
-    blt .Lproc_open_failed
+    blt .Lexec_open_via_dup_failed
+    DEBUG_WRITE exec_open_via_dup_message, exec_open_via_dup_message_end
 
     /* Keep status and filetable capabilities in the active file table. */
     mov r0, #9
@@ -678,7 +679,8 @@ armv7_smoke_parent_entry:
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
-    blt .Lproc_open_failed
+    blt .Lexec_status_open_failed
+    DEBUG_WRITE exec_status_open_message, exec_status_open_message_end
 
     mov r0, #9
     ldr r1, =filetable_binary_path
@@ -687,7 +689,8 @@ armv7_smoke_parent_entry:
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
-    blt .Lproc_open_failed
+    blt .Lexec_filetable_open_failed
+    DEBUG_WRITE exec_filetable_open_message, exec_filetable_open_message_end
 
     mov r0, #9
     ldr r1, =current_addrspace_exec_path
@@ -696,7 +699,8 @@ armv7_smoke_parent_entry:
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
-    blt .Lproc_open_failed
+    blt .Lexec_addrspace_open_failed
+    DEBUG_WRITE exec_addrspace_open_message, exec_addrspace_open_message_end
 
     /* Create a fresh address space owned by context A. */
     mov r0, #4
@@ -706,7 +710,8 @@ armv7_smoke_parent_entry:
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
-    blt .Lproc_open_failed
+    blt .Lexec_addrspace_create_failed
+    DEBUG_WRITE exec_new_addrspace_message, exec_new_addrspace_message_end
 
     /*
      * Negative capability checks use the same real exec selection handle.
@@ -844,6 +849,21 @@ armv7_smoke_parent_entry:
     /* A successful close must enter exec_fixture_entry at 0x70000000. */
     b .Lexec_close_returned
 
+.Lexec_open_via_dup_failed:
+    DEBUG_WRITE exec_open_via_dup_error, exec_open_via_dup_error_end
+    b .Lhalt
+.Lexec_status_open_failed:
+    DEBUG_WRITE exec_status_open_error, exec_status_open_error_end
+    b .Lhalt
+.Lexec_filetable_open_failed:
+    DEBUG_WRITE exec_filetable_open_error, exec_filetable_open_error_end
+    b .Lhalt
+.Lexec_addrspace_open_failed:
+    DEBUG_WRITE exec_addrspace_open_error, exec_addrspace_open_error_end
+    b .Lhalt
+.Lexec_addrspace_create_failed:
+    DEBUG_WRITE exec_addrspace_create_error, exec_addrspace_create_error_end
+    b .Lhalt
 .Lexec_bad_capability_result:
     DEBUG_WRITE exec_bad_capability_error_message, exec_bad_capability_error_message_end
     b .Lhalt
@@ -1274,6 +1294,36 @@ exec_request_error_message_end:
 exec_close_returned_error_message:
     .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC SWITCH DID NOT OCCUR\r\n"
 exec_close_returned_error_message_end:
+exec_open_via_dup_message:
+    .ascii "ARMV7: EXEC TEST OPEN_VIA_DUP READY\\r\\n"
+exec_open_via_dup_message_end:
+exec_status_open_message:
+    .ascii "ARMV7: EXEC TEST STATUS READY\\r\\n"
+exec_status_open_message_end:
+exec_filetable_open_message:
+    .ascii "ARMV7: EXEC TEST FILETABLE READY\\r\\n"
+exec_filetable_open_message_end:
+exec_addrspace_open_message:
+    .ascii "ARMV7: EXEC TEST EXEC HANDLE READY\\r\\n"
+exec_addrspace_open_message_end:
+exec_new_addrspace_message:
+    .ascii "ARMV7: EXEC TEST NEW ADDRESS SPACE READY\\r\\n"
+exec_new_addrspace_message_end:
+exec_open_via_dup_error:
+    .ascii "ARMV7: EXEC TEST OPEN_VIA_DUP FAILED\\r\\n"
+exec_open_via_dup_error_end:
+exec_status_open_error:
+    .ascii "ARMV7: EXEC TEST STATUS OPEN FAILED\\r\\n"
+exec_status_open_error_end:
+exec_filetable_open_error:
+    .ascii "ARMV7: EXEC TEST FILETABLE OPEN FAILED\\r\\n"
+exec_filetable_open_error_end:
+exec_addrspace_open_error:
+    .ascii "ARMV7: EXEC TEST EXEC HANDLE OPEN FAILED\\r\\n"
+exec_addrspace_open_error_end:
+exec_addrspace_create_error:
+    .ascii "ARMV7: EXEC TEST NEW ADDRESS SPACE OPEN FAILED\\r\\n"
+exec_addrspace_create_error_end:
 
 .align 2
 exec_new_addrspace_mmap:
