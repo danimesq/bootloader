@@ -88,31 +88,34 @@ int main(int argc, char **argv, char **envp) {
         fail(4);
     }
 
-    /* PT_TLS starts at TLS_START, and the first input .tdata section is offset 0. */
-    if (dtv_module != (void *)&armv7_tls_dtv_probe) {
-        fail(5);
-    }
-    if (armv7_tls_dtv_probe != 0x12345678u) {
+    /*
+     * The linker script puts the initialized four-byte .tdata probe first,
+     * followed immediately by the aligned four-byte .tbss probe. Access the
+     * block only through __tls_get_addr: do not generate a toolchain-local
+     * TPOFF relocation whose TP layout is outside this Redox test contract.
+     */
+    volatile u32 *tls_data = (volatile u32 *)dtv_module;
+    volatile u32 *tls_bss = (volatile u32 *)((u8 *)dtv_module + sizeof(u32));
+    if (*tls_data != 0x12345678u) {
         fail(6);
     }
-    if (armv7_tls_bss_probe != 0) {
+    if (*tls_bss != 0) {
         fail(7);
     }
 
-    /* Resolve the initialized symbol through the initial executable DTV. */
-    struct relibc_tls_index symbol = {
-        .module = 1,
-        .offset = (usize)&armv7_tls_dtv_probe - (usize)dtv_module,
-    };
-    void *resolved = __tls_get_addr(&symbol);
-    if (resolved != (void *)&armv7_tls_dtv_probe) {
+    /* Resolve both .tdata and .tbss through the initial executable DTV. */
+    struct relibc_tls_index data_symbol = { .module = 1, .offset = 0 };
+    struct relibc_tls_index bss_symbol = { .module = 1, .offset = sizeof(u32) };
+    void *resolved_data = __tls_get_addr(&data_symbol);
+    void *resolved_bss = __tls_get_addr(&bss_symbol);
+    if (resolved_data != (void *)tls_data || resolved_bss != (void *)tls_bss) {
         fail(8);
     }
 
-    armv7_tls_dtv_probe = 0x87654321u;
-    armv7_tls_bss_probe = 0xCAFEBABEu;
-    if (*(volatile u32 *)resolved != 0x87654321u ||
-        armv7_tls_bss_probe != 0xCAFEBABEu) {
+    *tls_data = 0x87654321u;
+    *tls_bss = 0xCAFEBABEu;
+    if (*(volatile u32 *)resolved_data != 0x87654321u ||
+        *(volatile u32 *)resolved_bss != 0xCAFEBABEu) {
         fail(9);
     }
 
