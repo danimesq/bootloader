@@ -95,7 +95,7 @@ int main(int argc, char **argv, char **envp) {
      * TPOFF relocation whose TP layout is outside this Redox test contract.
      */
     volatile u32 *tls_data = (volatile u32 *)dtv_module;
-    volatile u32 *tls_bss = (volatile u32 *)((u8 *)dtv_module + sizeof(u32));
+    volatile u32 *tls_bss = (volatile u32 *)((unsigned char *)dtv_module + sizeof(u32));
     if (*tls_data != 0x12345678u) {
         fail(6);
     }
