@@ -61,6 +61,8 @@ required_markers=(
     "ARMV7: H3 RAM-BACKED REDOXFS ATTACH OK"
     "ARMV7: HANDOFF READY"
     "ARMV7: KMAIN ENTERED"
+    "ARMV7: PRODUCTION RELIBC TLS DTV PASSED"
+    "ARMV7: RELIBC CRT0 CHILD REAPED"
 )
 
 for marker in "${required_markers[@]}"; do
@@ -74,9 +76,11 @@ if grep -Fq "ORANGEPI_PC_H3_LOADER_LOAD_FAILED" "$QEMU_LOG" \
     || grep -Fq "ORANGEPI_PC_REDOXFS_RAM_LOAD_FAILED" "$QEMU_LOG" \
     || grep -Fq "ORANGEPI_PC_RUNTIME_FDT_COPY_FAILED" "$QEMU_LOG" \
     || grep -Fq "ARMV7: H3 BOOT SETUP FAILED" "$QEMU_LOG" \
-    || grep -Fq "ARMV7: H3 BOOT ARGUMENT ERROR" "$QEMU_LOG"; then
+    || grep -Fq "ARMV7: H3 BOOT ARGUMENT ERROR" "$QEMU_LOG" \
+    || grep -Fq "ARMV7: PRODUCTION RELIBC TLS DTV FAILED" "$QEMU_LOG" \
+    || grep -Fq "ARMV7: PRODUCTION RELIBC TLS DTV TIMEOUT" "$QEMU_LOG"; then
     echo "ERROR: the H3 production-loader boot chain failed" >&2
     exit 1
 fi
 
-echo "PASS: Allwinner H3 BootROM/U-Boot loaded the H3 production loader and RAM-backed RedoxFS, then reached the real kernel kmain."
+echo "PASS: Allwinner H3 booted Redox, ran production Relibc CRT0 and verified the AArch32 initial TLS DTV in the child process."
