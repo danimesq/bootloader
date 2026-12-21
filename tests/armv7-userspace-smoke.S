@@ -1458,6 +1458,15 @@ exec_stack_request_end:
     bne .Lexec_fixture_failed
 .endm
 
+/* Stage markers local to the copied, position-independent child image. */
+.macro EXEC_STAGE start, finish
+    mov r0, #1
+    adr r1, \start
+    ldr r2, =\finish - \start
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+.endm
+
 .global exec_fixture_start
 .global exec_fixture_end
 .type exec_fixture_start, %function
@@ -1475,6 +1484,7 @@ exec_fixture_entry:
     ldr r0, [sp, #20]
     cmp r0, #0
     bne .Lexec_fixture_failed
+    EXEC_STAGE exec_stage_vectors, exec_stage_vectors_end
 
     /* All string pointers must point into the mapped user stack. */
     ldr r1, [sp, #4]
@@ -1498,6 +1508,7 @@ exec_fixture_entry:
     ldr r6, =0x7fff0000
     cmp r3, r6
     bhs .Lexec_fixture_failed
+    EXEC_STAGE exec_stage_pointers, exec_stage_pointers_end
 
     /* argv[0] = "exec-abi-smoke". */
     EXEC_CHECK_BYTE r1, 0, 0x65
@@ -1530,6 +1541,7 @@ exec_fixture_entry:
     EXEC_CHECK_BYTE r2, 10, 0x6e
     EXEC_CHECK_BYTE r2, 11, 0x65
     EXEC_CHECK_BYTE r2, 12, 0
+    EXEC_STAGE exec_stage_argv, exec_stage_argv_end
 
     /* envp[0] = "EXEC_FIXTURE=1". */
     EXEC_CHECK_BYTE r3, 0, 0x45
@@ -1547,6 +1559,7 @@ exec_fixture_entry:
     EXEC_CHECK_BYTE r3, 12, 0x3d
     EXEC_CHECK_BYTE r3, 13, 0x31
     EXEC_CHECK_BYTE r3, 14, 0
+    EXEC_STAGE exec_stage_env, exec_stage_env_end
 
     /* Check the complete auxv, including all inherited capabilities. */
     EXEC_CHECK_STACK_WORD 24, 6
@@ -1557,6 +1570,7 @@ exec_fixture_entry:
     EXEC_CHECK_STACK_WORD 44, 0
     EXEC_CHECK_STACK_WORD 48, 40
     EXEC_CHECK_STACK_WORD 52, 18
+    EXEC_STAGE exec_stage_auxv_state, exec_stage_auxv_state_end
     EXEC_CHECK_STACK_WORD 56, 41
     ldr r5, [sp, #60]
     mvn r6, #0
@@ -1564,6 +1578,7 @@ exec_fixture_entry:
     beq .Lexec_fixture_failed
     EXEC_CHECK_STACK_WORD 64, 42
     EXEC_CHECK_STACK_WORD 68, 9
+    EXEC_STAGE exec_stage_capabilities, exec_stage_capabilities_end
     EXEC_CHECK_STACK_WORD 72, 43
     EXEC_CHECK_STACK_WORD 76, 0xffffffff
     EXEC_CHECK_STACK_WORD 80, 44
@@ -1572,6 +1587,7 @@ exec_fixture_entry:
     EXEC_CHECK_STACK_WORD 92, 7
     EXEC_CHECK_STACK_WORD 96, 0
     EXEC_CHECK_STACK_WORD 100, 0
+    EXEC_STAGE exec_stage_auxv_end, exec_stage_auxv_end_end
 
     /* Report success through the inherited debug descriptor. */
     mov r0, #1
@@ -1613,6 +1629,27 @@ exec_fixture_entry:
     b .Lexec_fixture_halt
 
 .align 2
+exec_stage_vectors:
+    .ascii "ARMV7: EXEC CHILD STAGE VECTORS PASSED\r\n"
+exec_stage_vectors_end:
+exec_stage_pointers:
+    .ascii "ARMV7: EXEC CHILD STAGE POINTERS PASSED\r\n"
+exec_stage_pointers_end:
+exec_stage_argv:
+    .ascii "ARMV7: EXEC CHILD STAGE ARGV PASSED\r\n"
+exec_stage_argv_end:
+exec_stage_env:
+    .ascii "ARMV7: EXEC CHILD STAGE ENVP PASSED\r\n"
+exec_stage_env_end:
+exec_stage_auxv_state:
+    .ascii "ARMV7: EXEC CHILD STAGE AUXV STATE PASSED\r\n"
+exec_stage_auxv_state_end:
+exec_stage_capabilities:
+    .ascii "ARMV7: EXEC CHILD STAGE CAPABILITIES PASSED\r\n"
+exec_stage_capabilities_end:
+exec_stage_auxv_end:
+    .ascii "ARMV7: EXEC CHILD STAGE AUXV TERMINATOR PASSED\r\n"
+exec_stage_auxv_end_end:
 exec_fixture_success_message:
     .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC ABI STARTUP STACK PASSED\r\n"
 exec_fixture_success_message_end:
