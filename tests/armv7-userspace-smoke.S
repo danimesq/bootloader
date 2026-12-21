@@ -657,42 +657,214 @@ armv7_smoke_parent_entry:
     blo .Lcreate_worker
 
     /*
-     * A is now the final address-space owner. Open the self-status handle first,
-     * then close the address-space and cur-context handles so exit_context can
-     * take the final Arc and run AddrSpace::into_drop().
-     *
-     * sys_write no longer retains an extra descriptor Arc for this unpositioned
-     * handle, so exit_context can close it while the ForceKill syscall unwinds.
+     * Exercise the production CurrentAddrSpaceExec ABI in the live context.
+     * Keep a second OpenViaDup capability so the original cur-context handle
+     * can be closed before the address-space switch.
      */
     mov r0, #2
+    ldr r1, =open_via_dup_path
+    mov r2, #12
+    mov r3, #9
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    /* Keep status and filetable capabilities in the active file table. */
+    mov r0, #9
     ldr r1, =status_path
     mov r2, #6
-    mov r3, #9
+    mov r3, #5
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
     blt .Lproc_open_failed
 
+    mov r0, #9
+    ldr r1, =filetable_binary_path
+    mov r2, #16
+    mov r3, #7
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    mov r0, #9
+    ldr r1, =current_addrspace_exec_path
+    mov r2, #22
+    mov r3, #8
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    /* Create a fresh address space owned by context A. */
     mov r0, #4
-    ldr r7, =0x20000006         /* SYS_CLOSE */
+    ldr r1, =empty_path
+    mov r2, #5
+    mov r3, #6
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    /*
+     * Negative capability checks use the same real exec selection handle.
+     * Rejected requests must leave it usable for the final successful exec.
+     */
+    ldr r0, =exec_auxv_proc_fd_value
+    mvn r1, #0
+    str r1, [r0]
+    mov r0, #8
+    ldr r1, =exec_stack_request
+    ldr r2, =exec_stack_request_end - exec_stack_request
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    cmn r0, #9                  /* -EBADF */
+    bne .Lexec_bad_capability_result
+    DEBUG_WRITE exec_reject_proc_fd_message, exec_reject_proc_fd_message_end
+    ldr r0, =exec_auxv_proc_fd_value
+    str r10, [r0]
+
+    ldr r0, =exec_auxv_filetable_fd_value
+    mvn r1, #0
+    str r1, [r0]
+    mov r0, #8
+    ldr r1, =exec_stack_request
+    ldr r2, =exec_stack_request_end - exec_stack_request
+    ldr r7, =0x21000004
+    svc #0
+    cmn r0, #9                  /* -EBADF */
+    bne .Lexec_bad_capability_result
+    DEBUG_WRITE exec_reject_filetable_fd_message, exec_reject_filetable_fd_message_end
+    ldr r0, =exec_auxv_filetable_fd_value
+    mov r1, #7
+    str r1, [r0]
+
+    /* A live thread capability owned by another context must also be rejected. */
+    mov r0, r10
+    ldr r1, =new_context_path
+    mov r2, #11
+    mov r3, #10
+    ldr r7, =0x201003dc
+    svc #0
+    cmp r0, #0
+    blt .Lproc_open_failed
+    ldr r0, =exec_auxv_thread_fd_value
+    mov r1, #10
+    str r1, [r0]
+    mov r0, #8
+    ldr r1, =exec_stack_request
+    ldr r2, =exec_stack_request_end - exec_stack_request
+    ldr r7, =0x21000004
+    svc #0
+    cmn r0, #9                  /* -EBADF */
+    bne .Lexec_bad_capability_result
+    mov r0, #10
+    ldr r7, =0x20000006         /* SYS_CLOSE: drop the unstarted foreign context */
     svc #0
     cmp r0, #0
     blt .Lclose_failed
+    DEBUG_WRITE exec_reject_foreign_thread_message, exec_reject_foreign_thread_message_end
+    ldr r0, =exec_auxv_thread_fd_value
+    mov r1, #9
+    str r1, [r0]
+
+    /* Close the original handles; fd 9 remains the live thread capability. */
     mov r0, #2
     ldr r7, =0x20000006         /* SYS_CLOSE */
     svc #0
     cmp r0, #0
     blt .Lclose_failed
+    mov r0, #4
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
     DEBUG_WRITE context_a_handles_closed_message, context_a_handles_closed_message_end
 
-    DEBUG_WRITE context_a_forcekill_requested_message, context_a_forcekill_requested_message_end
-    mov r0, #9
-    ldr r1, =force_kill_command
-    mov r2, #4
+    /* Map one writable/executable page in the replacement address space. */
+    mov r0, #6
+    ldr r1, =exec_new_addrspace_mmap
+    mov r2, #24
     ldr r7, =0x21000004         /* SYS_WRITE */
     svc #0
-    /* Self ForceKill must never return to this userspace instruction. */
-    DEBUG_WRITE self_forcekill_returned_message, self_forcekill_returned_message_end
+    ldr r1, =0x70000000
+    cmp r0, r1
+    bne .Lexec_mmap_failed
+
+    /* Borrow the remote page into A's old space to populate it. */
+    mov r0, #6
+    ldr r1, =exec_code_map
+    mov r2, #16
+    ldr r7, =0x21000384         /* SYS_FMAP */
+    svc #0
+    cmp r0, #0
+    blt .Lexec_fmap_failed
+    mov r4, r0
+    ldr r1, =exec_fixture_start
+    ldr r2, =exec_fixture_end
+    sub r2, r2, r1
+    cmp r2, #0x1000
+    bhi .Lexec_code_too_big
+    mov r3, r4
+.Lexec_copy_fixture:
+    cmp r2, #0
+    beq .Lexec_fixture_copied
+    ldrb r5, [r1], #1
+    strb r5, [r3], #1
+    subs r2, r2, #1
+    bne .Lexec_copy_fixture
+.Lexec_fixture_copied:
+    mov r0, #6
+    ldr r1, =exec_new_addrspace_mprotect
+    mov r2, #16
+    ldr r7, =0x21000004
+    svc #0
+    cmp r0, #16
+    bne .Lexec_protect_failed
+
+    /* proc_fd comes from the real kernel Proc authority descriptor. */
+    ldr r0, =exec_auxv_proc_fd_value
+    str r10, [r0]
+
+    mov r0, #8
+    ldr r1, =exec_stack_request
+    ldr r2, =exec_stack_request_end - exec_stack_request
+    ldr r7, =0x21000004         /* SYS_WRITE: install argc/argv/envp/auxv */
+    svc #0
+    ldr r1, =exec_stack_request_end - exec_stack_request
+    cmp r0, r1
+    bne .Lexec_request_failed
+
+    /* Closing this handle installs the new address space and SP/IP. */
+    mov r0, #8
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    /* A successful close must enter exec_fixture_entry at 0x70000000. */
+    b .Lexec_close_returned
+
+.Lexec_bad_capability_result:
+    DEBUG_WRITE exec_bad_capability_error_message, exec_bad_capability_error_message_end
+    b .Lhalt
+.Lexec_mmap_failed:
+    DEBUG_WRITE exec_mmap_error_message, exec_mmap_error_message_end
+    b .Lhalt
+.Lexec_fmap_failed:
+    DEBUG_WRITE exec_fmap_error_message, exec_fmap_error_message_end
+    b .Lhalt
+.Lexec_code_too_big:
+    DEBUG_WRITE exec_code_too_big_error_message, exec_code_too_big_error_message_end
+    b .Lhalt
+.Lexec_protect_failed:
+    DEBUG_WRITE exec_protect_error_message, exec_protect_error_message_end
+    b .Lhalt
+.Lexec_request_failed:
+    DEBUG_WRITE exec_request_error_message, exec_request_error_message_end
+    b .Lhalt
+.Lexec_close_returned:
+    DEBUG_WRITE exec_close_returned_error_message, exec_close_returned_error_message_end
+    b .Lhalt
 
     /* Keep the final lifecycle literals close to the code using them. */
     b .Lhalt
@@ -789,6 +961,12 @@ start_path:
     .ascii "start"
 status_path:
     .ascii "status"
+open_via_dup_path:
+    .ascii "open_via_dup"
+filetable_binary_path:
+    .ascii "filetable-binary"
+current_addrspace_exec_path:
+    .ascii "current-addrspace-exec"
 test_fail_context_after_init_path:
     .ascii "test-fail-context-after-init"
 test_fail_context_after_init_path_end:
@@ -1066,5 +1244,279 @@ context_a_forcekill_requested_message_end:
 self_forcekill_returned_message:
     .ascii "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL RETURNED\r\n"
 self_forcekill_returned_message_end:
+exec_reject_proc_fd_message:
+    .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC REJECTED STALE PROC FD\r\n"
+exec_reject_proc_fd_message_end:
+exec_reject_filetable_fd_message:
+    .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC REJECTED STALE FILETABLE FD\r\n"
+exec_reject_filetable_fd_message_end:
+exec_reject_foreign_thread_message:
+    .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC REJECTED FOREIGN THREAD FD\r\n"
+exec_reject_foreign_thread_message_end:
+exec_bad_capability_error_message:
+    .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC INVALID CAPABILITY ACCEPTANCE\r\n"
+exec_bad_capability_error_message_end:
+exec_mmap_error_message:
+    .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC REMOTE MMAP FAILED\r\n"
+exec_mmap_error_message_end:
+exec_fmap_error_message:
+    .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC REMOTE FMAP FAILED\r\n"
+exec_fmap_error_message_end:
+exec_code_too_big_error_message:
+    .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC FIXTURE EXCEEDS ONE PAGE\r\n"
+exec_code_too_big_error_message_end:
+exec_protect_error_message:
+    .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC REMOTE MPROTECT FAILED\r\n"
+exec_protect_error_message_end:
+exec_request_error_message:
+    .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC STACK REQUEST FAILED\r\n"
+exec_request_error_message_end:
+exec_close_returned_error_message:
+    .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC SWITCH DID NOT OCCUR\r\n"
+exec_close_returned_error_message_end:
+
+.align 2
+exec_new_addrspace_mmap:
+    .word 0                      /* ADDRSPACE_OP_MMAP */
+    .word 0xffffffff             /* anonymous mapping */
+    .word 0                      /* file offset */
+    .word 0x70000000             /* child virtual address */
+    .word 0x1000
+    .word 0x0006000d             /* PROT_READ|WRITE|MAP_SHARED|FIXED_NOREPLACE */
+exec_code_map:
+    .word 0x70000000             /* remote offset */
+    .word 0x1000
+    .word 0x00060001             /* PROT_READ|WRITE|MAP_SHARED */
+    .word 0                      /* any parent address */
+exec_new_addrspace_mprotect:
+    .word 2                      /* ADDRSPACE_OP_MPROTECT */
+    .word 0x70000000
+    .word 0x1000
+    .word 0x00050000             /* PROT_READ|PROT_EXEC */
+
+.align 2
+exec_stack_request:
+    .word 0x53584452             /* EXEC_STACK_MAGIC: "RDXS" */
+    .word 1                      /* EXEC_STACK_VERSION */
+    .word 0                      /* flags */
+    .word 0                      /* reserved */
+    .word 6                      /* addrspace_fd */
+    .word 0x70000000             /* entry */
+    .word 0x7fff0000             /* stack_top */
+    .word 0x00010000             /* stack_size */
+    .word 2                      /* argc */
+    .word 28                     /* argv_size */
+    .word 1                      /* envc */
+    .word 15                     /* env_size */
+    .word 9                      /* auxc */
+    .word 0                      /* cwd_size */
+    .word 6, 4096                /* AT_PAGESZ */
+    .word 34, 0                  /* inherited SIGIGNMASK */
+    .word 36, 0                  /* inherited SIGPROCMASK */
+    .word 40, 18                 /* umask 022 */
+    .word 41
+exec_auxv_proc_fd_value:
+    .word 0                      /* filled from r10 */
+    .word 42
+exec_auxv_thread_fd_value:
+    .word 9
+    .word 43, 0xffffffff         /* no namespace descriptor */
+    .word 44, 0xffffffff         /* no cwd descriptor */
+    .word 45
+exec_auxv_filetable_fd_value:
+    .word 7
+    .asciz "exec-abi-smoke"
+    .asciz "argument-one"
+    .asciz "EXEC_FIXTURE=1"
+exec_stack_request_end:
 
 .ltorg
+
+.section .text.exec_fixture, "ax", %progbits
+.align 2
+
+.macro EXEC_CHECK_BYTE base, offset, value
+    ldrb r5, [\base, #\offset]
+    cmp r5, #\value
+    bne .Lexec_fixture_failed
+.endm
+
+.macro EXEC_CHECK_STACK_WORD offset, value
+    ldr r5, [sp, #\offset]
+    ldr r6, =\value
+    cmp r5, r6
+    bne .Lexec_fixture_failed
+.endm
+
+.global exec_fixture_start
+.global exec_fixture_end
+.type exec_fixture_start, %function
+exec_fixture_start:
+exec_fixture_entry:
+    /* The kernel-built stack is the only input to this new image. */
+    tst sp, #7
+    bne .Lexec_fixture_failed
+    ldr r0, [sp]
+    cmp r0, #2
+    bne .Lexec_fixture_failed
+    ldr r0, [sp, #12]
+    cmp r0, #0
+    bne .Lexec_fixture_failed
+    ldr r0, [sp, #20]
+    cmp r0, #0
+    bne .Lexec_fixture_failed
+
+    /* All string pointers must point into the mapped user stack. */
+    ldr r1, [sp, #4]
+    ldr r6, =0x7ffe0000
+    cmp r1, r6
+    blo .Lexec_fixture_failed
+    ldr r6, =0x7fff0000
+    cmp r1, r6
+    bhs .Lexec_fixture_failed
+    ldr r2, [sp, #8]
+    ldr r6, =0x7ffe0000
+    cmp r2, r6
+    blo .Lexec_fixture_failed
+    ldr r6, =0x7fff0000
+    cmp r2, r6
+    bhs .Lexec_fixture_failed
+    ldr r3, [sp, #16]
+    ldr r6, =0x7ffe0000
+    cmp r3, r6
+    blo .Lexec_fixture_failed
+    ldr r6, =0x7fff0000
+    cmp r3, r6
+    bhs .Lexec_fixture_failed
+
+    /* argv[0] = "exec-abi-smoke". */
+    EXEC_CHECK_BYTE r1, 0, 0x65
+    EXEC_CHECK_BYTE r1, 1, 0x78
+    EXEC_CHECK_BYTE r1, 2, 0x65
+    EXEC_CHECK_BYTE r1, 3, 0x63
+    EXEC_CHECK_BYTE r1, 4, 0x2d
+    EXEC_CHECK_BYTE r1, 5, 0x61
+    EXEC_CHECK_BYTE r1, 6, 0x62
+    EXEC_CHECK_BYTE r1, 7, 0x69
+    EXEC_CHECK_BYTE r1, 8, 0x2d
+    EXEC_CHECK_BYTE r1, 9, 0x73
+    EXEC_CHECK_BYTE r1, 10, 0x6d
+    EXEC_CHECK_BYTE r1, 11, 0x6f
+    EXEC_CHECK_BYTE r1, 12, 0x6b
+    EXEC_CHECK_BYTE r1, 13, 0x65
+    EXEC_CHECK_BYTE r1, 14, 0
+
+    /* argv[1] = "argument-one". */
+    EXEC_CHECK_BYTE r2, 0, 0x61
+    EXEC_CHECK_BYTE r2, 1, 0x72
+    EXEC_CHECK_BYTE r2, 2, 0x67
+    EXEC_CHECK_BYTE r2, 3, 0x75
+    EXEC_CHECK_BYTE r2, 4, 0x6d
+    EXEC_CHECK_BYTE r2, 5, 0x65
+    EXEC_CHECK_BYTE r2, 6, 0x6e
+    EXEC_CHECK_BYTE r2, 7, 0x74
+    EXEC_CHECK_BYTE r2, 8, 0x2d
+    EXEC_CHECK_BYTE r2, 9, 0x6f
+    EXEC_CHECK_BYTE r2, 10, 0x6e
+    EXEC_CHECK_BYTE r2, 11, 0x65
+    EXEC_CHECK_BYTE r2, 12, 0
+
+    /* envp[0] = "EXEC_FIXTURE=1". */
+    EXEC_CHECK_BYTE r3, 0, 0x45
+    EXEC_CHECK_BYTE r3, 1, 0x58
+    EXEC_CHECK_BYTE r3, 2, 0x45
+    EXEC_CHECK_BYTE r3, 3, 0x43
+    EXEC_CHECK_BYTE r3, 4, 0x5f
+    EXEC_CHECK_BYTE r3, 5, 0x46
+    EXEC_CHECK_BYTE r3, 6, 0x49
+    EXEC_CHECK_BYTE r3, 7, 0x58
+    EXEC_CHECK_BYTE r3, 8, 0x54
+    EXEC_CHECK_BYTE r3, 9, 0x55
+    EXEC_CHECK_BYTE r3, 10, 0x52
+    EXEC_CHECK_BYTE r3, 11, 0x45
+    EXEC_CHECK_BYTE r3, 12, 0x3d
+    EXEC_CHECK_BYTE r3, 13, 0x31
+    EXEC_CHECK_BYTE r3, 14, 0
+
+    /* Check the complete auxv, including all inherited capabilities. */
+    EXEC_CHECK_STACK_WORD 24, 6
+    EXEC_CHECK_STACK_WORD 28, 4096
+    EXEC_CHECK_STACK_WORD 32, 34
+    EXEC_CHECK_STACK_WORD 36, 0
+    EXEC_CHECK_STACK_WORD 40, 36
+    EXEC_CHECK_STACK_WORD 44, 0
+    EXEC_CHECK_STACK_WORD 48, 40
+    EXEC_CHECK_STACK_WORD 52, 18
+    EXEC_CHECK_STACK_WORD 56, 41
+    ldr r5, [sp, #60]
+    mvn r6, #0
+    cmp r5, r6
+    beq .Lexec_fixture_failed
+    EXEC_CHECK_STACK_WORD 64, 42
+    EXEC_CHECK_STACK_WORD 68, 9
+    EXEC_CHECK_STACK_WORD 72, 43
+    EXEC_CHECK_STACK_WORD 76, 0xffffffff
+    EXEC_CHECK_STACK_WORD 80, 44
+    EXEC_CHECK_STACK_WORD 84, 0xffffffff
+    EXEC_CHECK_STACK_WORD 88, 45
+    EXEC_CHECK_STACK_WORD 92, 7
+    EXEC_CHECK_STACK_WORD 96, 0
+    EXEC_CHECK_STACK_WORD 100, 0
+
+    /* Report success through the inherited debug descriptor. */
+    mov r0, #1
+    adr r1, exec_fixture_success_message
+    ldr r2, =exec_fixture_success_message_end - exec_fixture_success_message
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    ldr r3, =exec_fixture_success_message_end - exec_fixture_success_message
+    cmp r0, r3
+    bne .Lexec_fixture_failed
+
+    mov r0, #1
+    adr r1, exec_fixture_forcekill_message
+    ldr r2, =exec_fixture_forcekill_message_end - exec_fixture_forcekill_message
+    ldr r7, =0x21000004
+    svc #0
+
+    /* Preserve the original final self-ForceKill lifecycle assertion. */
+    mov r0, #5
+    adr r1, exec_fixture_forcekill_command
+    mov r2, #4
+    ldr r7, =0x21000004
+    svc #0
+
+    mov r0, #1
+    adr r1, exec_fixture_forcekill_returned_message
+    ldr r2, =exec_fixture_forcekill_returned_message_end - exec_fixture_forcekill_returned_message
+    ldr r7, =0x21000004
+    svc #0
+    b .Lexec_fixture_halt
+
+.Lexec_fixture_failed:
+    mov r0, #1
+    adr r1, exec_fixture_failed_message
+    ldr r2, =exec_fixture_failed_message_end - exec_fixture_failed_message
+    ldr r7, =0x21000004
+    svc #0
+.Lexec_fixture_halt:
+    b .Lexec_fixture_halt
+
+.align 2
+exec_fixture_success_message:
+    .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC ABI STARTUP STACK PASSED\r\n"
+exec_fixture_success_message_end:
+exec_fixture_failed_message:
+    .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC ABI STARTUP STACK FAILED\r\n"
+exec_fixture_failed_message_end:
+exec_fixture_forcekill_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL REQUESTED\r\n"
+exec_fixture_forcekill_message_end:
+exec_fixture_forcekill_returned_message:
+    .ascii "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL RETURNED\r\n"
+exec_fixture_forcekill_returned_message_end:
+exec_fixture_forcekill_command:
+    .word 0xffffffff             /* ContextVerb::ForceKill */
+    .ltorg
+exec_fixture_end:
+.size exec_fixture_start, exec_fixture_end - exec_fixture_start
