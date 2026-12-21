@@ -1460,7 +1460,11 @@ exec_stack_request_end:
 
 /* Stage markers local to the copied, position-independent child image. */
 .macro EXEC_STAGE start, finish
-    /* Resolve the message relative to this copied instruction stream. */
+    /*
+     * Preserve the child's argv/envp pointers across the diagnostic write.
+     * Keep the temporary push AAPCS32-aligned (16 bytes).
+     */
+    push {r1-r4}
     adr r3, 1f
     ldr r4, [r3]
     add r1, r3, r4
@@ -1468,6 +1472,7 @@ exec_stack_request_end:
     mov r0, #1
     ldr r7, =0x21000004         /* SYS_WRITE */
     svc #0
+    pop {r1-r4}
     b 2f
 1:
     .word \start - 1b
