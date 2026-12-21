@@ -717,7 +717,7 @@ armv7_smoke_parent_entry:
     str r1, [r0]
     mov r0, #8
     ldr r1, =exec_stack_request
-    ldr r2, =exec_stack_request_end - exec_stack_request
+    ldr r2, =EXEC_STACK_REQUEST_SIZE
     ldr r7, =0x21000004         /* SYS_WRITE */
     svc #0
     cmn r0, #9                  /* -EBADF */
@@ -731,7 +731,7 @@ armv7_smoke_parent_entry:
     str r1, [r0]
     mov r0, #8
     ldr r1, =exec_stack_request
-    ldr r2, =exec_stack_request_end - exec_stack_request
+    ldr r2, =EXEC_STACK_REQUEST_SIZE
     ldr r7, =0x21000004
     svc #0
     cmn r0, #9                  /* -EBADF */
@@ -755,7 +755,7 @@ armv7_smoke_parent_entry:
     str r1, [r0]
     mov r0, #8
     ldr r1, =exec_stack_request
-    ldr r2, =exec_stack_request_end - exec_stack_request
+    ldr r2, =EXEC_STACK_REQUEST_SIZE
     ldr r7, =0x21000004
     svc #0
     cmn r0, #9                  /* -EBADF */
@@ -830,10 +830,10 @@ armv7_smoke_parent_entry:
 
     mov r0, #8
     ldr r1, =exec_stack_request
-    ldr r2, =exec_stack_request_end - exec_stack_request
+    ldr r2, =EXEC_STACK_REQUEST_SIZE
     ldr r7, =0x21000004         /* SYS_WRITE: install argc/argv/envp/auxv */
     svc #0
-    ldr r1, =exec_stack_request_end - exec_stack_request
+    ldr r1, =EXEC_STACK_REQUEST_SIZE
     cmp r0, r1
     bne .Lexec_request_failed
 
@@ -1329,6 +1329,7 @@ exec_auxv_filetable_fd_value:
     .asciz "argument-one"
     .asciz "EXEC_FIXTURE=1"
 exec_stack_request_end:
+.equ EXEC_STACK_REQUEST_SIZE, exec_stack_request_end - exec_stack_request
 
 .ltorg
 
@@ -1466,16 +1467,16 @@ exec_fixture_entry:
     /* Report success through the inherited debug descriptor. */
     mov r0, #1
     adr r1, exec_fixture_success_message
-    ldr r2, =exec_fixture_success_message_end - exec_fixture_success_message
+    ldr r2, =EXEC_FIXTURE_SUCCESS_MESSAGE_SIZE
     ldr r7, =0x21000004         /* SYS_WRITE */
     svc #0
-    ldr r3, =exec_fixture_success_message_end - exec_fixture_success_message
+    ldr r3, =EXEC_FIXTURE_SUCCESS_MESSAGE_SIZE
     cmp r0, r3
     bne .Lexec_fixture_failed
 
     mov r0, #1
     adr r1, exec_fixture_forcekill_message
-    ldr r2, =exec_fixture_forcekill_message_end - exec_fixture_forcekill_message
+    ldr r2, =EXEC_FIXTURE_FORCEKILL_MESSAGE_SIZE
     ldr r7, =0x21000004
     svc #0
 
@@ -1488,7 +1489,7 @@ exec_fixture_entry:
 
     mov r0, #1
     adr r1, exec_fixture_forcekill_returned_message
-    ldr r2, =exec_fixture_forcekill_returned_message_end - exec_fixture_forcekill_returned_message
+    ldr r2, =EXEC_FIXTURE_FORCEKILL_RETURNED_MESSAGE_SIZE
     ldr r7, =0x21000004
     svc #0
     b .Lexec_fixture_halt
@@ -1496,7 +1497,7 @@ exec_fixture_entry:
 .Lexec_fixture_failed:
     mov r0, #1
     adr r1, exec_fixture_failed_message
-    ldr r2, =exec_fixture_failed_message_end - exec_fixture_failed_message
+    ldr r2, =EXEC_FIXTURE_FAILED_MESSAGE_SIZE
     ldr r7, =0x21000004
     svc #0
 .Lexec_fixture_halt:
@@ -1515,8 +1516,13 @@ exec_fixture_forcekill_message_end:
 exec_fixture_forcekill_returned_message:
     .ascii "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL RETURNED\r\n"
 exec_fixture_forcekill_returned_message_end:
+.align 2
 exec_fixture_forcekill_command:
     .word 0xffffffff             /* ContextVerb::ForceKill */
     .ltorg
 exec_fixture_end:
+.equ EXEC_FIXTURE_SUCCESS_MESSAGE_SIZE, exec_fixture_success_message_end - exec_fixture_success_message
+.equ EXEC_FIXTURE_FAILED_MESSAGE_SIZE, exec_fixture_failed_message_end - exec_fixture_failed_message
+.equ EXEC_FIXTURE_FORCEKILL_MESSAGE_SIZE, exec_fixture_forcekill_message_end - exec_fixture_forcekill_message
+.equ EXEC_FIXTURE_FORCEKILL_RETURNED_MESSAGE_SIZE, exec_fixture_forcekill_returned_message_end - exec_fixture_forcekill_returned_message
 .size exec_fixture_start, exec_fixture_end - exec_fixture_start
