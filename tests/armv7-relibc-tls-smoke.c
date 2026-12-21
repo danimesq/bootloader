@@ -70,33 +70,33 @@ int main(int argc, char **argv, char **envp) {
     __asm__ volatile("mov %0, sp" : "=r"(stack_pointer));
 
     if ((stack_pointer & 7u) != 0) {
-        return fail(1);
+        fail(1);
     }
     if (argc != 1) {
-        return fail(2);
+        fail(2);
     }
 
     /* AArch32 Redox uses Variant I: TP is the TCB page's allocation base. */
     const usize tp = read_thread_pointer();
     if (tp == 0) {
-        return fail(3);
+        fail(3);
     }
 
     struct relibc_tls_index module_start = { .module = 1, .offset = 0 };
     void *dtv_module = __tls_get_addr(&module_start);
     if ((usize)dtv_module != tp + 4096u) {
-        return fail(4);
+        fail(4);
     }
 
     /* PT_TLS starts at TLS_START, and the first input .tdata section is offset 0. */
     if (dtv_module != (void *)&armv7_tls_dtv_probe) {
-        return fail(5);
+        fail(5);
     }
     if (armv7_tls_dtv_probe != 0x12345678u) {
-        return fail(6);
+        fail(6);
     }
     if (armv7_tls_bss_probe != 0) {
-        return fail(7);
+        fail(7);
     }
 
     /* Resolve the initialized symbol through the initial executable DTV. */
@@ -106,19 +106,19 @@ int main(int argc, char **argv, char **envp) {
     };
     void *resolved = __tls_get_addr(&symbol);
     if (resolved != (void *)&armv7_tls_dtv_probe) {
-        return fail(8);
+        fail(8);
     }
 
     armv7_tls_dtv_probe = 0x87654321u;
     armv7_tls_bss_probe = 0xCAFEBABEu;
     if (*(volatile u32 *)resolved != 0x87654321u ||
         armv7_tls_bss_probe != 0xCAFEBABEu) {
-        return fail(9);
+        fail(9);
     }
 
     if (write(1, success_message, sizeof(success_message) - 1) !=
         (long)(sizeof(success_message) - 1)) {
-        return fail(10);
+        fail(10);
     }
 
     armv7_relibc_tls_result = 0xC0DEF00Du;
