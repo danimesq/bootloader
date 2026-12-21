@@ -87,6 +87,19 @@ SECTIONS
         *(COMMON)
     } :image
 
+    /* Keep ARM EHABI unwind tables referenced by the freestanding libgcc. */
+    .ARM.extab : ALIGN(4)
+    {
+        *(.ARM.extab* .gnu.linkonce.armextab.*)
+    } :image
+
+    .ARM.exidx : ALIGN(4)
+    {
+        __exidx_start = .;
+        *(.ARM.exidx* .gnu.linkonce.armexidx.*)
+        __exidx_end = .;
+    } :image
+
     /* Preserve ABI attributes so CI can inspect the linked ELF. */
     .ARM.attributes 0 :
     {
@@ -97,7 +110,5 @@ SECTIONS
     {
         *(.comment)
         *(.note*)
-        *(.ARM.exidx*)
-        *(.ARM.extab*)
     }
 }
