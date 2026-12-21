@@ -161,7 +161,6 @@ jobs:
             -fno-pie \
             -ffunction-sections \
             -fdata-sections \
-            -ftls-model=local-exec \
             -o build/orangepi-pc/relibc-tls-smoke.o \
             tests/armv7-relibc-tls-smoke.c
           arm-none-eabi-gcc \
