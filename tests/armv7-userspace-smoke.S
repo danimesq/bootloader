@@ -1460,11 +1460,19 @@ exec_stack_request_end:
 
 /* Stage markers local to the copied, position-independent child image. */
 .macro EXEC_STAGE start, finish
+    /* Resolve the message relative to this copied instruction stream. */
+    adr r3, 1f
+    ldr r4, [r3]
+    add r1, r3, r4
+    ldr r2, [r3, #4]
     mov r0, #1
-    adr r1, \start
-    ldr r2, =\finish - \start
     ldr r7, =0x21000004         /* SYS_WRITE */
     svc #0
+    b 2f
+1:
+    .word \start - 1b
+    .word \finish - \start
+2:
 .endm
 
 .global exec_fixture_start
