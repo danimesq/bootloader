@@ -41,10 +41,23 @@ static usize read_thread_pointer(void) {
     return value;
 }
 
-static int fail(u32 code) {
+static __attribute__((noreturn)) void wait_for_parent(void) {
+    /* Keep the child alive until the parent observes the result and ForceKills it. */
+    for (;;) {
+        __asm__ volatile(
+            "mov r7, #158\n\t"
+            "svc #0"
+            :
+            :
+            : "r0", "r1", "r2", "r3", "r7", "r12", "memory", "cc"
+        );
+    }
+}
+
+static __attribute__((noreturn)) void fail(u32 code) {
     armv7_relibc_tls_result = 0xBAD00000u | (code & 0xFFFFu);
     (void)write(1, failure_message, sizeof(failure_message) - 1);
-    return (int)code;
+    wait_for_parent();
 }
 
 int main(int argc, char **argv, char **envp) {
@@ -107,5 +120,5 @@ int main(int argc, char **argv, char **envp) {
     }
 
     armv7_relibc_tls_result = 0xC0DEF00Du;
-    return 0;
+    wait_for_parent();
 }
