@@ -141,10 +141,45 @@ jobs:
           cargo rustc --bin kernel --manifest-path Cargo.toml --target armv7a-none-eabi --release -Z build-std=core,alloc -Zbuild-std-features=compiler-builtins-mem --features=armv7-forcekill-probe -- -C link-arg=-T -C link-arg=linkers/armv7.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 --emit link=build/armv7/kernel.elf
       - name: Build the production ARMv7 bootloader
         run: make TARGET=armv7a-none-eabi production-loader
-      - name: Install AArch32 cross-compilation tools for Relibc
+      - name: Install missing native dependencies (bounded, without recommendations)
+        timeout-minutes: 15
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes gcc-arm-none-eabi jq
+          set -euo pipefail
+
+          # Avoid package-index refreshes and downloads when the runner already
+          # provides every required tool. --no-install-recommends also avoids
+          # pulling the multi-hundred-megabyte ARM C++ runtime archive.
+          packages=(
+            gcc-arm-none-eabi
+            binutils-arm-none-eabi
+            qemu-system-arm
+            device-tree-compiler
+            jq
+            pkg-config
+            libfuse3-dev
+          )
+          missing=()
+          for package in "${packages[@]}"; do
+            if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
+              missing+=("$package")
+            fi
+          done
+
+          if (("${#missing[@]}" > 0)); then
+            echo "Installing missing packages: ${missing[*]}"
+            timeout --signal=TERM --kill-after=30s 5m sudo apt-get update
+            timeout --signal=TERM --kill-after=30s 9m \
+              sudo apt-get install --no-install-recommends --yes "${missing[@]}"
+          else
+            echo "All native dependencies are already installed."
+          fi
+
+          command -v arm-none-eabi-gcc
+          command -v arm-none-eabi-ar
+          command -v qemu-system-arm
+          command -v dtc
+          command -v jq
+          pkg-config --modversion fuse3
       - name: Build production Relibc and CRT0 for AArch32 Redox
         working-directory: relibc
         env:
@@ -175,16 +210,8 @@ jobs:
             -Z json-target-spec
           test -s target/armv7-redox/release/librelibc.a
           test -s target/armv7-redox/release/libcrt0.a
-      - name: Install RedoxFS native build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes pkg-config libfuse3-dev
       - name: Install RedoxFS 0.8 tooling matching the bootloader dependency
         run: cargo install redoxfs --version 0.8.0 --locked --no-default-features --features std,log --bin redoxfs-ar
-      - name: Install QEMU and ARM bare-metal build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes qemu-system-arm binutils-arm-none-eabi device-tree-compiler gcc-arm-none-eabi jq
       - name: Boot the production loader and require the first userspace syscall
         env:
           KERNEL_ELF: ${{ github.workspace }}/kernel/build/armv7/kernel.elf
