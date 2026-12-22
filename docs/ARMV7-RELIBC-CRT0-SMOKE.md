@@ -30,9 +30,14 @@ The child receives an AAPCS32-aligned initial stack containing:
 - the real upper-table thread and filetable capability descriptors;
 - the terminating `(AT_NULL, 0)` entry.
 
-The linker script emits a `PT_LOAD` plus a `PT_TLS` program header. The
-C fixture deliberately puts `armv7_tls_dtv_probe` at the start of the first
-TLS image, followed by a `.tbss` variable.
+The linked ELF also carries an `PT_ARM_EXIDX` program header for ARM
+EHABI unwind metadata, in addition to the `PT_LOAD` and `PT_TLS` headers.
+The fixture therefore reads `e_phentsize` and `e_phnum` directly from its
+ELF32 header when constructing `AT_PHENT` and `AT_PHNUM`; hardcoding a
+partial program-header count would make Relibc skip the later `PT_TLS`
+entry and leave TP uninitialized. The C fixture deliberately puts
+`armv7_tls_dtv_probe` at the start of the first TLS image, followed by a
+`.tbss` variable.
 
 ## Guest-side TLS assertions
 
