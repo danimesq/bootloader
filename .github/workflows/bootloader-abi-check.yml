@@ -153,6 +153,7 @@ jobs:
             gcc-arm-none-eabi
             binutils-arm-none-eabi
             qemu-system-arm
+            ipxe-qemu
             device-tree-compiler
             jq
             pkg-config
@@ -177,6 +178,8 @@ jobs:
           command -v arm-none-eabi-gcc
           command -v arm-none-eabi-ar
           command -v qemu-system-arm
+          test -s /usr/lib/ipxe/qemu/efi-virtio.rom
+          echo "QEMU VirtIO EFI ROM is present."
           command -v dtc
           command -v jq
           pkg-config --modversion fuse3
