@@ -11,7 +11,9 @@ set -euo pipefail
 : "${QEMU:=qemu-system-arm}"
 : "${INITFS_ARCHIVER:=redox-initfs-ar}"
 : "${ARM_AS:=arm-none-eabi-as}"
-: "${ARM_LD:=arm-none-eabi-ld}"
+: "${ARM_CC:=arm-none-eabi-gcc}"
+: "${CRT0_LIB:?Set CRT0_LIB to the production AArch32 Redox CRT0 archive}"
+: "${RELIBC_LIB:?Set RELIBC_LIB to the production AArch32 Redox Relibc archive}"
 # Allow the complete kernel's initial LPAE remap and startup path to run
 # under QEMU, including the first real KMAIN handoff.
 : "${QEMU_TIMEOUT:=60s}"
@@ -29,7 +31,7 @@ elif [[ "$QEMU_TEST_MODE" != "positive" ]]; then
     exit 1
 fi
 
-for command in "$QEMU" redoxfs-ar "$INITFS_ARCHIVER" "$ARM_AS" "$ARM_LD" readelf timeout; do
+for command in "$QEMU" redoxfs-ar "$INITFS_ARCHIVER" "$ARM_AS" "$ARM_CC" readelf timeout; do
     command -v "$command" >/dev/null 2>&1 || {
         echo "ERROR: required command not found: $command" >&2
         exit 1
@@ -38,6 +40,8 @@ done
 
 test -s "$KERNEL_ELF"
 test -s "$BOOTLOADER_ELF"
+test -s "$CRT0_LIB"
+test -s "$RELIBC_LIB"
 mkdir -p "$(dirname "$QEMU_LOG")" "$(dirname "$QEMU_TRACE_LOG")"
 
 work_dir="$(mktemp -d)"
@@ -54,12 +58,51 @@ cp "$KERNEL_ELF" "$root/usr/lib/boot/kernel"
 
 # Build a tiny static ARM ELF that exercises two real userspace contexts and
 # the complete ProcScheme handle lifecycle, including non-self ForceKill.
-"$ARM_AS" -march=armv7-a -o "$work_dir/userspace-smoke.o" \
+"$ARM_AS" -march=armv7-a -mfloat-abi=soft -o "$work_dir/userspace-smoke.o" \
     tests/armv7-userspace-smoke.S
-"$ARM_LD" -T tests/armv7-userspace-smoke.ld \
-    -o "$work_dir/userspace-smoke.elf" "$work_dir/userspace-smoke.o"
+"$ARM_CC" \
+    -c \
+    -std=gnu11 \
+    -O2 \
+    -march=armv7-a \
+    -marm \
+    -mfloat-abi=soft \
+    -ffreestanding \
+    -fno-builtin \
+    -fno-stack-protector \
+    -fno-pic \
+    -fno-pie \
+    -ffunction-sections \
+    -fdata-sections \
+    -o "$work_dir/relibc-tls-smoke.o" \
+    tests/armv7-relibc-tls-smoke.c
+"$ARM_CC" \
+    -nostdlib \
+    -static \
+    -march=armv7-a \
+    -marm \
+    -mfloat-abi=soft \
+    -Wl,-T,tests/armv7-userspace-smoke.ld \
+    -Wl,-e,armv7_smoke_parent_entry \
+    -Wl,-u,_start \
+    -Wl,--gc-sections \
+    -Wl,-z,max-page-size=0x1000 \
+    -Wl,--start-group \
+    "$work_dir/userspace-smoke.o" \
+    "$work_dir/relibc-tls-smoke.o" \
+    "$CRT0_LIB" \
+    "$RELIBC_LIB" \
+    -Wl,--end-group \
+    -lgcc \
+    -o "$work_dir/userspace-smoke.elf"
 readelf -h "$work_dir/userspace-smoke.elf" | grep -Eq 'Class:[[:space:]]+ELF32'
 readelf -h "$work_dir/userspace-smoke.elf" | grep -Eq 'Machine:[[:space:]]+ARM'
+readelf -A "$work_dir/userspace-smoke.elf" > "$work_dir/userspace-smoke.attributes"
+readelf -l "$work_dir/userspace-smoke.elf" | grep -q "TLS"
+if grep -Fq "Tag_ABI_VFP_args: VFP registers" "$work_dir/userspace-smoke.attributes"; then
+    echo "ERROR: the initial AArch32 CRT0 smoke must use the base EABI argument convention" >&2
+    exit 1
+fi
 entry="$(readelf -h "$work_dir/userspace-smoke.elf" | awk '/Entry point address:/ { print $4 }')"
 test -n "$entry"
 test "$entry" != "0x0"
@@ -133,6 +176,8 @@ required_markers=(
     "ARMV7: USERSPACE ENTRY SVC WRITE PASSED"
     "ARMV7: USERSPACE SVC FMAP STACK PASSED"
     "ARMV7: USERSPACE FMAP STACK ACCESS PASSED"
+    "ARMV7: PRODUCTION RELIBC TLS DTV PASSED"
+    "ARMV7: RELIBC CRT0 CHILD REAPED"
     "ARMV7: USERSPACE CONTEXT CREATE AFTER INIT FAILPOINT PASSED"
     "ARMV7: USERSPACE CONTEXT CREATE AFTER ADDRSPACE FAILPOINT PASSED"
     "ARMV7: USERSPACE CONTEXT CREATE AFTER REGISTRY FAILPOINT PASSED"
@@ -159,6 +204,28 @@ required_markers=(
     "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
     "ARMV7: USERSPACE PROC CONTEXT B HANDLES CLOSED"
     "ARMV7: USERSPACE PROC CONTEXT A HANDLES CLOSED"
+    "ARMV7: EXEC TEST EMPTY ADDRESS SPACE READY"
+    "ARMV7: CURRENT-ADDRSPACE-EXEC IMAGE PAGE TRANSFERRED"
+    "ARMV7: EXEC HANDLE BUSY WRITE REJECTED"
+    "ARMV7: EXEC HANDLE RESTORED AFTER BUSY PROBE"
+    "ARMV7: EXEC STACK FRAME ALLOCATION FAILURE REJECTED"
+    "ARMV7: EXEC STACK FRAME ROLLBACK VERIFIED"
+    "ARMV7: EXEC STACK PUBLISH FAILURE REJECTED"
+    "ARMV7: EXEC STACK PUBLISH ROLLBACK VERIFIED"
+    "ARMV7: EXEC STACK MID-RANGE COLLISION REJECTED"
+    "ARMV7: EXEC STACK PREFIX ROLLBACK VERIFIED"
+    "ARMV7: EXEC STACK RETRY AFTER ROLLBACK PASSED"
+    "ARMV7: EXEC CHILD STAGE VECTORS PASSED"
+    "ARMV7: EXEC CHILD STAGE POINTERS PASSED"
+    "ARMV7: EXEC CHILD STAGE ARGV PASSED"
+    "ARMV7: EXEC CHILD STAGE ENVP PASSED"
+    "ARMV7: EXEC CHILD STAGE AUXV STATE PASSED"
+    "ARMV7: EXEC CHILD STAGE CAPABILITIES PASSED"
+    "ARMV7: EXEC CHILD STAGE AUXV TERMINATOR PASSED"
+    "ARMV7: CURRENT-ADDRSPACE-EXEC REJECTED STALE PROC FD"
+    "ARMV7: CURRENT-ADDRSPACE-EXEC REJECTED STALE FILETABLE FD"
+    "ARMV7: CURRENT-ADDRSPACE-EXEC REJECTED FOREIGN THREAD FD"
+    "ARMV7: CURRENT-ADDRSPACE-EXEC ABI STARTUP STACK PASSED"
     "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL REQUESTED"
     "ARMV7: ADDRESS SPACE FINAL OWNER RELEASED; GRANTS CLEANED"
     "ARMV7: ADDRESS SPACE PAGE TABLE RETURNED TO ALLOCATOR"
@@ -188,6 +255,20 @@ failure_markers=(
     "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL RETURNED"
     "KERNEL PANIC"
     "Unhandled ARMv7 data abort"
+    "ARMV7: RELIBC AARCH32 CRT0 INITIAL STACK FAILED"
+    "ARMV7: RELIBC CRT0 CHILD START TIMEOUT"
+    "ARMV7: CURRENT-ADDRSPACE-EXEC INVALID CAPABILITY ACCEPTANCE"
+    "ARMV7: CURRENT-ADDRSPACE-EXEC REMOTE MMAP FAILED"
+    "ARMV7: CURRENT-ADDRSPACE-EXEC REMOTE FMAP FAILED"
+    "ARMV7: CURRENT-ADDRSPACE-EXEC FIXTURE EXCEEDS ONE PAGE"
+    "ARMV7: CURRENT-ADDRSPACE-EXEC REMOTE MPROTECT FAILED"
+    "ARMV7: CURRENT-ADDRSPACE-EXEC IMAGE PAGE TRANSFER FAILED"
+    "ARMV7: EXEC TEST EMPTY ADDRESS SPACE OPEN FAILED"
+    "ARMV7: CURRENT-ADDRSPACE-EXEC STACK REQUEST FAILED"
+    "ARMV7: EXEC STACK PARTIAL MAPPING ROLLBACK FAILED"
+    "ARMV7: EXEC HANDLE BUSY PROBE FAILED"
+    "ARMV7: CURRENT-ADDRSPACE-EXEC SWITCH DID NOT OCCUR"
+    "ARMV7: CURRENT-ADDRSPACE-EXEC ABI STARTUP STACK FAILED"
 )
 
 if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
@@ -200,7 +281,7 @@ if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
         "ARMV7: EARLY UART READY"
         "ARMV7: PAGE TABLE ACTIVE"
         "ARMV7: DEVICES INIT"
-        "ARMV7: FDT IRQ CONTROLLER INIT REJECTED"
+        "FDT IRQ controller initialization was rejected: Invalid argument"
         "ARMV7: DEVICES READY"
         "ARMV7: KMAIN HANDOFF"
         "ARMV7: KMAIN ENTERED"
@@ -228,7 +309,7 @@ done
 
 if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
     devices_init_line="$(grep -n -m1 -F "ARMV7: DEVICES INIT" "$QEMU_LOG" | cut -d: -f1)"
-    reject_line="$(grep -n -m1 -F "ARMV7: FDT IRQ CONTROLLER INIT REJECTED" "$QEMU_LOG" | cut -d: -f1)"
+    reject_line="$(grep -n -m1 -F "FDT IRQ controller initialization was rejected: Invalid argument" "$QEMU_LOG" | cut -d: -f1)"
     devices_ready_line="$(grep -n -m1 -F "ARMV7: DEVICES READY" "$QEMU_LOG" | cut -d: -f1)"
     kmain_handoff_line="$(grep -n -m1 -F "ARMV7: KMAIN HANDOFF" "$QEMU_LOG" | cut -d: -f1)"
     kmain_line="$(grep -n -m1 -F "ARMV7: KMAIN ENTERED" "$QEMU_LOG" | cut -d: -f1)"
@@ -271,6 +352,19 @@ assert_equal_fields() {
     b="$(log_field "$line" "$right")"
     if [[ -z "$a" || -z "$b" || "$a" != "$b" ]]; then
         echo "ERROR: invariant failed for '$marker': $left=$a, $right=$b" >&2
+        exit 1
+    fi
+}
+
+assert_field_value() {
+    local marker="$1"
+    local field="$2"
+    local expected="$3"
+    local line actual
+    line="$(grep -F "$marker" "$QEMU_LOG" | tail -n 1 || true)"
+    actual="$(log_field "$line" "$field")"
+    if [[ -z "$actual" || "$actual" != "$expected" ]]; then
+        echo "ERROR: expected $field=$expected in '$marker', found '$actual': $line" >&2
         exit 1
     fi
 }
@@ -395,10 +489,20 @@ assert_reclaimed_fields "ARMV7: UNSCHEDULED CONTEXT RECLAIMED id=7"
 assert_reclaimed_fields "ARMV7: UNSCHEDULED CONTEXT RECLAIMED id=8"
 assert_reclaimed_fields "ARMV7: UNSCHEDULED CONTEXT RECLAIMED id=9"
 
+# The CRT0 child is the next Context (id 10). It must initialize production
+# static TLS, execute main, release its pages on ForceKill, and be fully reaped
+# before the worker cycles.
+previous_line=0
+require_next "ARMV7: PRODUCTION RELIBC TLS DTV PASSED"
+require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT BEFORE id=10"
+require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT AFTER id=10"
+require_next "ARMV7: RELIBC CRT0 CHILD REAPED"
+
 # Three independent create -> start -> non-self kill -> close cycles. The
 # address-space observer must see A (plus fd 4) still owning the shared space.
+# The CRT0 child consumed id 10, so these worker contexts are ids 11 through 13.
 previous_line=0
-for context_id in 10 11 12; do
+for context_id in 11 12 13; do
     require_next "ARMV7: USERSPACE PROC CONTEXT B STARTED"
     require_next "ARMV7: USERSPACE PROC CONTEXT B COUNTER ADVANCED"
     require_next "ARMV7: USERSPACE PROC CONTEXT B FORCEKILL REQUESTED"
@@ -416,9 +520,31 @@ for context_id in 10 11 12; do
     assert_reclaimed_pages "$context_id"
 done
 
+# Failed exec stack allocation/publication must return every stack data
+# frame and any temporary page-table frames to the allocator.
+for marker in \
+    "ARMV7: EXEC STACK FRAME ALLOCATION FAILPOINT CLEAN" \
+    "ARMV7: EXEC STACK PUBLISH FAILPOINT CLEAN"; do
+    assert_equal_fields "$marker" free_before free_after
+    assert_equal_fields "$marker" used_before used_after
+done
+assert_field_value "ARMV7: EXEC STACK FRAME ALLOCATION FAILPOINT CLEAN" mapped_pages 1
+assert_true_field "ARMV7: EXEC STACK PUBLISH FAILPOINT CLEAN" handle_restored
+
 # A is the final owner. Its self-ForceKill must close the active unpositioned
 # status handle, clean the shared address space and finally destroy its Context.
 require_next "ARMV7: USERSPACE PROC CONTEXT A HANDLES CLOSED"
+require_next "ARMV7: CURRENT-ADDRSPACE-EXEC IMAGE PAGE TRANSFERRED"
+require_next "ARMV7: EXEC HANDLE BUSY WRITE REJECTED"
+require_next "ARMV7: EXEC HANDLE RESTORED AFTER BUSY PROBE"
+require_next "ARMV7: EXEC STACK FRAME ALLOCATION FAILURE REJECTED"
+require_next "ARMV7: EXEC STACK FRAME ROLLBACK VERIFIED"
+require_next "ARMV7: EXEC STACK PUBLISH FAILURE REJECTED"
+require_next "ARMV7: EXEC STACK PUBLISH ROLLBACK VERIFIED"
+require_next "ARMV7: EXEC STACK MID-RANGE COLLISION REJECTED"
+require_next "ARMV7: EXEC STACK PREFIX ROLLBACK VERIFIED"
+require_next "ARMV7: EXEC STACK RETRY AFTER ROLLBACK PASSED"
+require_next "ARMV7: CURRENT-ADDRSPACE-EXEC ABI STARTUP STACK PASSED"
 require_next "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL REQUESTED"
 require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT BEFORE id=2"
 require_next "ARMV7: ADDRESS SPACE FINAL OWNER RELEASED; GRANTS CLEANED"

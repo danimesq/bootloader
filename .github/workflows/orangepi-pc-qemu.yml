@@ -2,7 +2,9 @@ name: ARMv7 Allwinner H3 Orange Pi PC QEMU SD boot
 
 on:
   push:
-    branches: [armv7-kernel-handoff-abi]
+    branches:
+      - armv7-kernel-handoff-abi
+      - armv7/relibc-crt0-process-smoke-20261220
     paths:
       - ".github/workflows/orangepi-pc-qemu.yml"
       - "scripts/build-orangepi-pc-sd-image.sh"
@@ -17,9 +19,14 @@ on:
       - "Makefile"
       - "tests/armv7-userspace-smoke.S"
       - "tests/armv7-userspace-smoke.ld"
+      - "tests/armv7-relibc-tls-smoke.c"
       - "docs/ARMV7-ORANGEPI-PC-QEMU.md"
+      - "docs/ARMV7-RELIBC-CRT0-SMOKE.md"
   pull_request:
-    branches: [main, master]
+    branches:
+      - main
+      - master
+      - armv7-forcekill-lifecycle-hardening
     paths:
       - ".github/workflows/orangepi-pc-qemu.yml"
       - "scripts/build-orangepi-pc-sd-image.sh"
@@ -35,7 +42,9 @@ on:
       - "Makefile"
       - "tests/armv7-userspace-smoke.S"
       - "tests/armv7-userspace-smoke.ld"
+      - "tests/armv7-relibc-tls-smoke.c"
       - "docs/ARMV7-ORANGEPI-PC-QEMU.md"
+      - "docs/ARMV7-RELIBC-CRT0-SMOKE.md"
   workflow_dispatch:
 
 permissions:
@@ -55,8 +64,17 @@ jobs:
         with:
           repository: danimesq/kernel
           # Pin the paired kernel so a workflow run cannot race a branch update.
-          ref: 5fbd00d9c130d940f923ef4d4b31c65732d5ae48
+          ref: 2c0b9cce3be277568577410406aaf59689a2d56a
           path: kernel
+
+      - name: Check out the paired ReLibc TLS/CRT0 implementation
+        uses: actions/checkout@v4
+        with:
+          repository: danimesq/relibc
+          # Pin the exact AArch32 Relibc revision validated by its CI.
+          ref: 9d1708bf235f60dbeb167f86641b671fe17d13b2
+          path: relibc
+          submodules: recursive
 
       - name: Check out the pinned initfs image builder
         uses: actions/checkout@v4
@@ -78,26 +96,97 @@ jobs:
           sudo apt-get install --yes --no-install-recommends \
             bc bison build-essential binutils-arm-none-eabi \
             device-tree-compiler dosfstools flex gcc-arm-linux-gnueabihf \
+            gcc-arm-none-eabi \
             libfuse3-dev libgnutls28-dev libssl-dev pkg-config \
             python3-dev python3-pyelftools qemu-system-arm qemu-utils \
             swig util-linux
 
-      - name: Install the pinned Rust source component
-        run: rustup component add rust-src --toolchain nightly-2026-05-24
+      - name: Install the pinned Rust toolchain components
+        run: |
+          rustup toolchain install nightly-2026-05-24 --profile minimal
+          rustup component add rust-src rustfmt --toolchain nightly-2026-05-24
 
       - name: Build the official initfs archive tool
         run: cargo build --locked --manifest-path base/initfs/tools/Cargo.toml --release --bin redox-initfs-ar
 
-      - name: Build Redox initfs smoke payload
+      - name: Build production ReLibc and CRT0 for AArch32 Redox
+        working-directory: relibc
+        env:
+          CC: arm-none-eabi-gcc
+          AR: arm-none-eabi-ar
+          CFLAGS: -mfloat-abi=soft
+        run: |
+          set -euo pipefail
+          bash scripts/armv7-redox-target-spec.sh target/armv7-redox.json
+          cargo +nightly-2026-05-24 build \
+            --locked \
+            --release \
+            --package relibc \
+            --lib \
+            --no-default-features \
+            --manifest-path Cargo.toml \
+            --target target/armv7-redox.json \
+            -Z build-std=core,alloc \
+            -Z json-target-spec
+          cargo +nightly-2026-05-24 build \
+            --locked \
+            --release \
+            --package crt0 \
+            --lib \
+            --manifest-path Cargo.toml \
+            --target target/armv7-redox.json \
+            -Z build-std=core,alloc \
+            -Z json-target-spec
+          test -s target/armv7-redox/release/librelibc.a
+          test -s target/armv7-redox/release/libcrt0.a
+
+      - name: Build and link the production Relibc TLS process
         run: |
           set -euo pipefail
           mkdir -p build/orangepi-pc/initfs-source
           arm-none-eabi-as -march=armv7-a \
             -o build/orangepi-pc/userspace-smoke.o \
             tests/armv7-userspace-smoke.S
-          arm-none-eabi-ld -T tests/armv7-userspace-smoke.ld \
-            -o build/orangepi-pc/userspace-smoke.elf \
-            build/orangepi-pc/userspace-smoke.o
+          arm-none-eabi-gcc \
+            -c \
+            -std=gnu11 \
+            -O2 \
+            -march=armv7-a \
+            -marm \
+            -mfloat-abi=soft \
+            -ffreestanding \
+            -fno-builtin \
+            -fno-stack-protector \
+            -fno-pic \
+            -fno-pie \
+            -ffunction-sections \
+            -fdata-sections \
+            -o build/orangepi-pc/relibc-tls-smoke.o \
+            tests/armv7-relibc-tls-smoke.c
+          arm-none-eabi-gcc \
+            -nostdlib \
+            -static \
+            -march=armv7-a \
+            -marm \
+            -mfloat-abi=soft \
+            -Wl,-T,tests/armv7-userspace-smoke.ld \
+            -Wl,-e,armv7_smoke_parent_entry \
+            -Wl,-u,_start \
+            -Wl,--gc-sections \
+            -Wl,-z,max-page-size=0x1000 \
+            -Wl,--start-group \
+            build/orangepi-pc/userspace-smoke.o \
+            build/orangepi-pc/relibc-tls-smoke.o \
+            relibc/target/armv7-redox/release/libcrt0.a \
+            relibc/target/armv7-redox/release/librelibc.a \
+            -Wl,--end-group \
+            -lgcc \
+            -o build/orangepi-pc/userspace-smoke.elf
+          test -s build/orangepi-pc/userspace-smoke.elf
+          arm-none-eabi-readelf -l build/orangepi-pc/userspace-smoke.elf
+          arm-none-eabi-nm -n build/orangepi-pc/userspace-smoke.elf > build/orangepi-pc/userspace-smoke.nm
+          arm-none-eabi-readelf -sW build/orangepi-pc/userspace-smoke.elf > build/orangepi-pc/userspace-smoke.symbols
+          arm-none-eabi-readelf -l build/orangepi-pc/userspace-smoke.elf | grep -q "TLS"
           base/target/release/redox-initfs-ar \
             build/orangepi-pc/initfs-source \
             build/orangepi-pc/userspace-smoke.elf \
@@ -114,7 +203,7 @@ jobs:
             --target armv7a-none-eabi --release \
             -Z build-std=core,alloc \
             -Zbuild-std-features=compiler-builtins-mem \
-            --features= -- \
+            --features=armv7-forcekill-probe -- \
             -C link-arg=-T -C link-arg=linkers/armv7.ld \
             -C link-arg=-z -C link-arg=max-page-size=0x1000 \
             --emit link=build/armv7/kernel.elf
@@ -219,6 +308,9 @@ jobs:
           path: |
             build/orangepi-pc-redox-sd.img
             build/orangepi-pc-qemu.log
+            build/orangepi-pc/userspace-smoke.elf
+            build/orangepi-pc/userspace-smoke.nm
+            build/orangepi-pc/userspace-smoke.symbols
             build/armv7-h3-production-loader.elf
             build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dtb
             build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dts
