@@ -1526,16 +1526,16 @@ exec_image_transferred_message:
     .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC IMAGE PAGE TRANSFERRED\r\n"
 exec_image_transferred_message_end:
 exec_stack_collision_message:
-    .ascii "ARMV7: EXEC STACK MID-RANGE COLLISION REJECTED\\r\\n"
+    .ascii "ARMV7: EXEC STACK MID-RANGE COLLISION REJECTED\r\n"
 exec_stack_collision_message_end:
 exec_stack_rollback_message:
-    .ascii "ARMV7: EXEC STACK PREFIX ROLLBACK VERIFIED\\r\\n"
+    .ascii "ARMV7: EXEC STACK PREFIX ROLLBACK VERIFIED\r\n"
 exec_stack_rollback_message_end:
 exec_stack_retry_message:
-    .ascii "ARMV7: EXEC STACK RETRY AFTER ROLLBACK PASSED\\r\\n"
+    .ascii "ARMV7: EXEC STACK RETRY AFTER ROLLBACK PASSED\r\n"
 exec_stack_retry_message_end:
 exec_stack_rollback_error_message:
-    .ascii "ARMV7: EXEC STACK PARTIAL MAPPING ROLLBACK FAILED\\r\\n"
+    .ascii "ARMV7: EXEC STACK PARTIAL MAPPING ROLLBACK FAILED\r\n"
 exec_stack_rollback_error_message_end:
 
 .align 2
