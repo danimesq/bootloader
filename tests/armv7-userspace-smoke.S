@@ -386,11 +386,13 @@ armv7_smoke_parent_entry:
     str r1, [r0, #16]
     str r2, [r0, #20]
     mov r1, #4                  /* AT_PHENT */
-    mov r2, #32
+    ldr r2, =__ehdr_start
+    ldrh r2, [r2, #42]          /* Elf32_Ehdr.e_phentsize */
     str r1, [r0, #24]
     str r2, [r0, #28]
     mov r1, #5                  /* AT_PHNUM */
-    mov r2, #2
+    ldr r2, =__ehdr_start
+    ldrh r2, [r2, #44]          /* Elf32_Ehdr.e_phnum */
     str r1, [r0, #32]
     str r2, [r0, #36]
     mov r1, #6                  /* AT_PAGESZ */
