@@ -353,6 +353,19 @@ assert_equal_fields() {
     fi
 }
 
+assert_field_value() {
+    local marker="$1"
+    local field="$2"
+    local expected="$3"
+    local line actual
+    line="$(grep -F "$marker" "$QEMU_LOG" | tail -n 1 || true)"
+    actual="$(log_field "$line" "$field")"
+    if [[ -z "$actual" || "$actual" != "$expected" ]]; then
+        echo "ERROR: expected $field=$expected in '$marker', found '$actual': $line" >&2
+        exit 1
+    fi
+}
+
 assert_true_field() {
     local marker="$1"
     local field="$2"
@@ -512,7 +525,7 @@ for marker in \
     assert_equal_fields "$marker" free_before free_after
     assert_equal_fields "$marker" used_before used_after
 done
-assert_equal_fields "ARMV7: EXEC STACK FRAME ALLOCATION FAILPOINT CLEAN" mapped_pages 1
+assert_field_value "ARMV7: EXEC STACK FRAME ALLOCATION FAILPOINT CLEAN" mapped_pages 1
 
 # A is the final owner. Its self-ForceKill must close the active unpositioned
 # status handle, clean the shared address space and finally destroy its Context.
