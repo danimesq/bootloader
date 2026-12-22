@@ -176,7 +176,7 @@ required_markers=(
     "ARMV7: USERSPACE ENTRY SVC WRITE PASSED"
     "ARMV7: USERSPACE SVC FMAP STACK PASSED"
     "ARMV7: USERSPACE FMAP STACK ACCESS PASSED"
-    "ARMV7: RELIBC AARCH32 CRT0 C-ABI STACK PASSED"
+    "ARMV7: PRODUCTION RELIBC TLS DTV PASSED"
     "ARMV7: RELIBC CRT0 CHILD REAPED"
     "ARMV7: USERSPACE CONTEXT CREATE AFTER INIT FAILPOINT PASSED"
     "ARMV7: USERSPACE CONTEXT CREATE AFTER ADDRSPACE FAILPOINT PASSED"
@@ -465,10 +465,11 @@ assert_reclaimed_fields "ARMV7: UNSCHEDULED CONTEXT RECLAIMED id=7"
 assert_reclaimed_fields "ARMV7: UNSCHEDULED CONTEXT RECLAIMED id=8"
 assert_reclaimed_fields "ARMV7: UNSCHEDULED CONTEXT RECLAIMED id=9"
 
-# The CRT0 child is the next Context (id 10). It must execute through main,
-# release its pages on ForceKill, and be fully reaped before the worker cycles.
+# The CRT0 child is the next Context (id 10). It must initialize production
+# static TLS, execute main, release its pages on ForceKill, and be fully reaped
+# before the worker cycles.
 previous_line=0
-require_next "ARMV7: RELIBC AARCH32 CRT0 C-ABI STACK PASSED"
+require_next "ARMV7: PRODUCTION RELIBC TLS DTV PASSED"
 require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT BEFORE id=10"
 require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT AFTER id=10"
 require_next "ARMV7: RELIBC CRT0 CHILD REAPED"
