@@ -114,7 +114,7 @@ jobs:
         with:
           repository: danimesq/kernel
           # Pin the paired kernel revision for reproducible ABI/QEMU evidence.
-          ref: 97527465eab504afeff7883f1fbf42a598b35d9c
+          ref: cddc6c2fe2be004e62060a03e56cfb58c340768e
           path: kernel
       - name: Check out the paired AArch32 CRT0 implementation and its workspace submodules
         uses: actions/checkout@v4
