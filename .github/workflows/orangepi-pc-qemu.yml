@@ -64,7 +64,7 @@ jobs:
         with:
           repository: danimesq/kernel
           # Pin the paired kernel so a workflow run cannot race a branch update.
-          ref: 9730e7cda2c47ff26b3a634e7a423e29d8cdaabf
+          ref: b7900e1a0aadc64a2e57018a52ee62ff33012d61
           path: kernel
 
       - name: Check out the paired ReLibc TLS/CRT0 implementation
