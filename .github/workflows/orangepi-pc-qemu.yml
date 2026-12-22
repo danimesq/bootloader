@@ -184,6 +184,8 @@ jobs:
             -o build/orangepi-pc/userspace-smoke.elf
           test -s build/orangepi-pc/userspace-smoke.elf
           arm-none-eabi-readelf -l build/orangepi-pc/userspace-smoke.elf
+          arm-none-eabi-nm -n build/orangepi-pc/userspace-smoke.elf > build/orangepi-pc/userspace-smoke.nm
+          arm-none-eabi-readelf -sW build/orangepi-pc/userspace-smoke.elf > build/orangepi-pc/userspace-smoke.symbols
           arm-none-eabi-readelf -l build/orangepi-pc/userspace-smoke.elf | grep -q "TLS"
           base/target/release/redox-initfs-ar \
             build/orangepi-pc/initfs-source \
@@ -306,6 +308,9 @@ jobs:
           path: |
             build/orangepi-pc-redox-sd.img
             build/orangepi-pc-qemu.log
+            build/orangepi-pc/userspace-smoke.elf
+            build/orangepi-pc/userspace-smoke.nm
+            build/orangepi-pc/userspace-smoke.symbols
             build/armv7-h3-production-loader.elf
             build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dtb
             build/orangepi-pc-dtb/orangepi-pc-u-boot-control.dts
