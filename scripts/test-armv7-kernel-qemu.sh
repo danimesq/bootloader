@@ -206,6 +206,10 @@ required_markers=(
     "ARMV7: USERSPACE PROC CONTEXT A HANDLES CLOSED"
     "ARMV7: EXEC TEST EMPTY ADDRESS SPACE READY"
     "ARMV7: CURRENT-ADDRSPACE-EXEC IMAGE PAGE TRANSFERRED"
+    "ARMV7: EXEC STACK FRAME ALLOCATION FAILURE REJECTED"
+    "ARMV7: EXEC STACK FRAME ROLLBACK VERIFIED"
+    "ARMV7: EXEC STACK PUBLISH FAILURE REJECTED"
+    "ARMV7: EXEC STACK PUBLISH ROLLBACK VERIFIED"
     "ARMV7: EXEC STACK MID-RANGE COLLISION REJECTED"
     "ARMV7: EXEC STACK PREFIX ROLLBACK VERIFIED"
     "ARMV7: EXEC STACK RETRY AFTER ROLLBACK PASSED"
@@ -500,10 +504,24 @@ for context_id in 11 12 13; do
     assert_reclaimed_pages "$context_id"
 done
 
+# Failed exec stack allocation/publication must return every stack data
+# frame and any temporary page-table frames to the allocator.
+for marker in \
+    "ARMV7: EXEC STACK FRAME ALLOCATION FAILPOINT CLEAN" \
+    "ARMV7: EXEC STACK PUBLISH FAILPOINT CLEAN"; do
+    assert_equal_fields "$marker" free_before free_after
+    assert_equal_fields "$marker" used_before used_after
+done
+assert_equal_fields "ARMV7: EXEC STACK FRAME ALLOCATION FAILPOINT CLEAN" mapped_pages 1
+
 # A is the final owner. Its self-ForceKill must close the active unpositioned
 # status handle, clean the shared address space and finally destroy its Context.
 require_next "ARMV7: USERSPACE PROC CONTEXT A HANDLES CLOSED"
 require_next "ARMV7: CURRENT-ADDRSPACE-EXEC IMAGE PAGE TRANSFERRED"
+require_next "ARMV7: EXEC STACK FRAME ALLOCATION FAILURE REJECTED"
+require_next "ARMV7: EXEC STACK FRAME ROLLBACK VERIFIED"
+require_next "ARMV7: EXEC STACK PUBLISH FAILURE REJECTED"
+require_next "ARMV7: EXEC STACK PUBLISH ROLLBACK VERIFIED"
 require_next "ARMV7: EXEC STACK MID-RANGE COLLISION REJECTED"
 require_next "ARMV7: EXEC STACK PREFIX ROLLBACK VERIFIED"
 require_next "ARMV7: EXEC STACK RETRY AFTER ROLLBACK PASSED"

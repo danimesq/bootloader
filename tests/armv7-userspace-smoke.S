@@ -963,6 +963,84 @@ armv7_smoke_parent_entry:
     str r10, [r0]
 
     /*
+     * Fail the real exec-stack data-frame allocator after one successful
+     * allocation. The first stack page must be unmapped and its frame returned.
+     */
+    TRACE_PROC_OPEN r10, test_fail_exec_stack_frame_after_one_path, test_fail_exec_stack_frame_after_one_path_end, #12
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #12
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    mov r0, #8
+    ldr r1, =exec_stack_request
+    ldr r2, =EXEC_STACK_REQUEST_SIZE
+    ldr r7, =0x21000004
+    svc #0
+    cmn r0, #12                 /* -ENOMEM after one real data-frame allocation */
+    bne .Lexec_stack_rollback_failed
+    DEBUG_WRITE exec_stack_frame_failure_message, exec_stack_frame_failure_message_end
+
+    mov r0, #11
+    ldr r1, =exec_stack_prefix_probe_mmap
+    mov r2, #24
+    ldr r7, =0x21000004
+    svc #0
+    ldr r1, =0x7ffe0000
+    cmp r0, r1
+    bne .Lexec_stack_rollback_failed
+    mov r0, #11
+    ldr r1, =exec_stack_prefix_probe_munmap
+    mov r2, #12
+    ldr r7, =0x21000004
+    svc #0
+    cmp r0, #12
+    bne .Lexec_stack_rollback_failed
+    DEBUG_WRITE exec_stack_frame_rollback_message, exec_stack_frame_rollback_message_end
+
+    /*
+     * Fail publication after all stack pages have been mapped. The kernel
+     * must unmap the complete stack and restore the exec handle for retry.
+     */
+    TRACE_PROC_OPEN r10, test_fail_exec_publish_path, test_fail_exec_publish_path_end, #12
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #12
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    mov r0, #8
+    ldr r1, =exec_stack_request
+    ldr r2, =EXEC_STACK_REQUEST_SIZE
+    ldr r7, =0x21000004
+    svc #0
+    cmn r0, #12                 /* injected publication failure */
+    bne .Lexec_stack_rollback_failed
+    DEBUG_WRITE exec_stack_publish_failure_message, exec_stack_publish_failure_message_end
+
+    mov r0, #11
+    ldr r1, =exec_stack_prefix_probe_mmap
+    mov r2, #24
+    ldr r7, =0x21000004
+    svc #0
+    ldr r1, =0x7ffe0000
+    cmp r0, r1
+    bne .Lexec_stack_rollback_failed
+    mov r0, #11
+    ldr r1, =exec_stack_prefix_probe_munmap
+    mov r2, #12
+    ldr r7, =0x21000004
+    svc #0
+    cmp r0, #12
+    bne .Lexec_stack_rollback_failed
+    DEBUG_WRITE exec_stack_publish_rollback_message, exec_stack_publish_rollback_message_end
+
+    /*
      * Force a mid-range collision: the kernel should map the first stack page,
      * reject the preoccupied second page, and roll back the first page.
      */
@@ -1237,6 +1315,12 @@ test_fail_context_handle_publish_path_end:
 test_fail_addrspace_config_path:
     .ascii "test-fail-address-space-config"
 test_fail_addrspace_config_path_end:
+test_fail_exec_stack_frame_after_one_path:
+    .ascii "test-fail-exec-stack-frame-after-one"
+test_fail_exec_stack_frame_after_one_path_end:
+test_fail_exec_publish_path:
+    .ascii "test-fail-exec-publish"
+test_fail_exec_publish_path_end:
 
 .align 2
 force_kill_command:
@@ -1534,6 +1618,18 @@ exec_stack_rollback_message_end:
 exec_stack_retry_message:
     .ascii "ARMV7: EXEC STACK RETRY AFTER ROLLBACK PASSED\r\n"
 exec_stack_retry_message_end:
+exec_stack_frame_failure_message:
+    .ascii "ARMV7: EXEC STACK FRAME ALLOCATION FAILURE REJECTED\r\n"
+exec_stack_frame_failure_message_end:
+exec_stack_frame_rollback_message:
+    .ascii "ARMV7: EXEC STACK FRAME ROLLBACK VERIFIED\r\n"
+exec_stack_frame_rollback_message_end:
+exec_stack_publish_failure_message:
+    .ascii "ARMV7: EXEC STACK PUBLISH FAILURE REJECTED\r\n"
+exec_stack_publish_failure_message_end:
+exec_stack_publish_rollback_message:
+    .ascii "ARMV7: EXEC STACK PUBLISH ROLLBACK VERIFIED\r\n"
+exec_stack_publish_rollback_message_end:
 exec_stack_rollback_error_message:
     .ascii "ARMV7: EXEC STACK PARTIAL MAPPING ROLLBACK FAILED\r\n"
 exec_stack_rollback_error_message_end:
