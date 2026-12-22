@@ -120,7 +120,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: danimesq/relibc
-          ref: b8baa76b294b103cf01dbf851ae8b4ee792683b9
+          ref: 9d1708bf235f60dbeb167f86641b671fe17d13b2
           path: relibc
           submodules: recursive
       - name: Install pinned Rust components
@@ -141,9 +141,36 @@ jobs:
           cargo rustc --bin kernel --manifest-path Cargo.toml --target armv7a-none-eabi --release -Z build-std=core,alloc -Zbuild-std-features=compiler-builtins-mem --features=armv7-forcekill-probe -- -C link-arg=-T -C link-arg=linkers/armv7.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 --emit link=build/armv7/kernel.elf
       - name: Build the production ARMv7 bootloader
         run: make TARGET=armv7a-none-eabi production-loader
-      - name: Build the paired Relibc CRT0 archive for AArch32
+      - name: Build production Relibc and CRT0 for AArch32 Redox
         working-directory: relibc
-        run: cargo +nightly-2026-05-24 build --locked --manifest-path src/crt0/Cargo.toml --target armv7a-none-eabi --release -Z build-std=core
+        env:
+          CC: arm-none-eabi-gcc
+          AR: arm-none-eabi-ar
+          CFLAGS: -mfloat-abi=soft
+        run: |
+          set -euo pipefail
+          bash scripts/armv7-redox-target-spec.sh target/armv7-redox.json
+          cargo +nightly-2026-05-24 build \
+            --locked \
+            --release \
+            --package relibc \
+            --lib \
+            --no-default-features \
+            --manifest-path Cargo.toml \
+            --target target/armv7-redox.json \
+            -Z build-std=core,alloc \
+            -Z json-target-spec
+          cargo +nightly-2026-05-24 build \
+            --locked \
+            --release \
+            --package crt0 \
+            --lib \
+            --manifest-path Cargo.toml \
+            --target target/armv7-redox.json \
+            -Z build-std=core,alloc \
+            -Z json-target-spec
+          test -s target/armv7-redox/release/librelibc.a
+          test -s target/armv7-redox/release/libcrt0.a
       - name: Install RedoxFS native build dependencies
         run: |
           sudo apt-get update
@@ -153,7 +180,7 @@ jobs:
       - name: Install QEMU and ARM bare-metal build tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes qemu-system-arm binutils-arm-none-eabi device-tree-compiler
+          sudo apt-get install --yes qemu-system-arm binutils-arm-none-eabi device-tree-compiler gcc-arm-none-eabi jq
       - name: Boot the production loader and require the first userspace syscall
         env:
           KERNEL_ELF: ${{ github.workspace }}/kernel/build/armv7/kernel.elf
@@ -161,7 +188,8 @@ jobs:
           QEMU_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu.log
           QEMU_TRACE_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu-trace.log
           INITFS_ARCHIVER: ${{ github.workspace }}/base/target/release/redox-initfs-ar
-          CRT0_LIB: ${{ github.workspace }}/relibc/target/armv7a-none-eabi/release/libcrt0.a
+          CRT0_LIB: ${{ github.workspace }}/relibc/target/armv7-redox/release/libcrt0.a
+          RELIBC_LIB: ${{ github.workspace }}/relibc/target/armv7-redox/release/librelibc.a
         run: bash scripts/test-armv7-kernel-qemu.sh
       - name: Generate a QEMU DTB with one GIC reg region
         run: bash scripts/create-armv7-malformed-gic-dtb.sh "${{ runner.temp }}/armv7-malformed-gic.dtb"
@@ -175,7 +203,8 @@ jobs:
           QEMU_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu-negative.log
           QEMU_TRACE_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu-negative-trace.log
           INITFS_ARCHIVER: ${{ github.workspace }}/base/target/release/redox-initfs-ar
-          CRT0_LIB: ${{ github.workspace }}/relibc/target/armv7a-none-eabi/release/libcrt0.a
+          CRT0_LIB: ${{ github.workspace }}/relibc/target/armv7-redox/release/libcrt0.a
+          RELIBC_LIB: ${{ github.workspace }}/relibc/target/armv7-redox/release/librelibc.a
         run: bash scripts/test-armv7-kernel-qemu.sh
       - name: Preserve full-kernel QEMU evidence
         if: always()
