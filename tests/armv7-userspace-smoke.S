@@ -1047,8 +1047,9 @@ armv7_smoke_parent_entry:
     mov r3, r3, lsl #4
     subs r2, r2, #1
     bne .Ltrace_hex32_loop
-    ldr r0, =proc_open_trace_hex
-    mov r1, #8
+    mov r0, #1
+    ldr r1, =proc_open_trace_hex
+    mov r2, #8
     ldr r7, =0x21000004         /* SYS_WRITE */
     svc #0
     pop {r1-r3,r7,r12,lr}
