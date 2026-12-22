@@ -11,8 +11,9 @@ set -euo pipefail
 : "${QEMU:=qemu-system-arm}"
 : "${INITFS_ARCHIVER:=redox-initfs-ar}"
 : "${ARM_AS:=arm-none-eabi-as}"
-: "${ARM_LD:=arm-none-eabi-ld}"
-: "${CRT0_LIB:?Set CRT0_LIB to the built Relibc AArch32 CRT0 static archive}"
+: "${ARM_CC:=arm-none-eabi-gcc}"
+: "${CRT0_LIB:?Set CRT0_LIB to the production AArch32 Redox CRT0 archive}"
+: "${RELIBC_LIB:?Set RELIBC_LIB to the production AArch32 Redox Relibc archive}"
 # Allow the complete kernel's initial LPAE remap and startup path to run
 # under QEMU, including the first real KMAIN handoff.
 : "${QEMU_TIMEOUT:=60s}"
@@ -30,7 +31,7 @@ elif [[ "$QEMU_TEST_MODE" != "positive" ]]; then
     exit 1
 fi
 
-for command in "$QEMU" redoxfs-ar "$INITFS_ARCHIVER" "$ARM_AS" "$ARM_LD" readelf timeout; do
+for command in "$QEMU" redoxfs-ar "$INITFS_ARCHIVER" "$ARM_AS" "$ARM_CC" readelf timeout; do
     command -v "$command" >/dev/null 2>&1 || {
         echo "ERROR: required command not found: $command" >&2
         exit 1
@@ -40,6 +41,7 @@ done
 test -s "$KERNEL_ELF"
 test -s "$BOOTLOADER_ELF"
 test -s "$CRT0_LIB"
+test -s "$RELIBC_LIB"
 mkdir -p "$(dirname "$QEMU_LOG")" "$(dirname "$QEMU_TRACE_LOG")"
 
 work_dir="$(mktemp -d)"
@@ -58,11 +60,45 @@ cp "$KERNEL_ELF" "$root/usr/lib/boot/kernel"
 # the complete ProcScheme handle lifecycle, including non-self ForceKill.
 "$ARM_AS" -march=armv7-a -mfloat-abi=soft -o "$work_dir/userspace-smoke.o" \
     tests/armv7-userspace-smoke.S
-"$ARM_LD" -T tests/armv7-userspace-smoke.ld \
-    -o "$work_dir/userspace-smoke.elf" "$work_dir/userspace-smoke.o" "$CRT0_LIB"
+"$ARM_CC" \
+    -c \
+    -std=gnu11 \
+    -O2 \
+    -march=armv7-a \
+    -marm \
+    -mfloat-abi=soft \
+    -ffreestanding \
+    -fno-builtin \
+    -fno-stack-protector \
+    -fno-pic \
+    -fno-pie \
+    -ffunction-sections \
+    -fdata-sections \
+    -o "$work_dir/relibc-tls-smoke.o" \
+    tests/armv7-relibc-tls-smoke.c
+"$ARM_CC" \
+    -nostdlib \
+    -static \
+    -march=armv7-a \
+    -marm \
+    -mfloat-abi=soft \
+    -Wl,-T,tests/armv7-userspace-smoke.ld \
+    -Wl,-e,armv7_smoke_parent_entry \
+    -Wl,-u,_start \
+    -Wl,--gc-sections \
+    -Wl,-z,max-page-size=0x1000 \
+    -Wl,--start-group \
+    "$work_dir/userspace-smoke.o" \
+    "$work_dir/relibc-tls-smoke.o" \
+    "$CRT0_LIB" \
+    "$RELIBC_LIB" \
+    -Wl,--end-group \
+    -lgcc \
+    -o "$work_dir/userspace-smoke.elf"
 readelf -h "$work_dir/userspace-smoke.elf" | grep -Eq 'Class:[[:space:]]+ELF32'
 readelf -h "$work_dir/userspace-smoke.elf" | grep -Eq 'Machine:[[:space:]]+ARM'
 readelf -A "$work_dir/userspace-smoke.elf" > "$work_dir/userspace-smoke.attributes"
+readelf -l "$work_dir/userspace-smoke.elf" | grep -q "TLS"
 if grep -Fq "Tag_ABI_VFP_args: VFP registers" "$work_dir/userspace-smoke.attributes"; then
     echo "ERROR: the initial AArch32 CRT0 smoke must use the base EABI argument convention" >&2
     exit 1
