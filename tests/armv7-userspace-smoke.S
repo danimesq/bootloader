@@ -963,6 +963,38 @@ armv7_smoke_parent_entry:
     str r10, [r0]
 
     /*
+     * Simulate a second writer observing the in-progress state. It must be
+     * rejected with EBUSY, after which the test restores the idle state.
+     */
+    TRACE_PROC_OPEN r10, test_mark_exec_handle_in_progress_path, test_mark_exec_handle_in_progress_path_end, #12
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #12
+    ldr r7, =0x20000006         /* SYS_CLOSE */
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    mov r0, #8
+    ldr r1, =exec_stack_request
+    ldr r2, =EXEC_STACK_REQUEST_SIZE
+    ldr r7, =0x21000004
+    svc #0
+    cmn r0, #16                 /* -EBUSY */
+    bne .Lexec_handle_busy_failed
+    DEBUG_WRITE exec_handle_busy_message, exec_handle_busy_message_end
+
+    TRACE_PROC_OPEN r10, test_release_exec_handle_in_progress_path, test_release_exec_handle_in_progress_path_end, #12
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #12
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+    DEBUG_WRITE exec_handle_restored_message, exec_handle_restored_message_end
+
+    /*
      * Fail the real exec-stack data-frame allocator after one successful
      * allocation. The first stack page must be unmapped and its frame returned.
      */
@@ -1153,6 +1185,9 @@ armv7_smoke_parent_entry:
 .Lexec_stack_rollback_failed:
     DEBUG_WRITE exec_stack_rollback_error_message, exec_stack_rollback_error_message_end
     b .Lhalt
+.Lexec_handle_busy_failed:
+    DEBUG_WRITE exec_handle_busy_error_message, exec_handle_busy_error_message_end
+    b .Lhalt
 .Lexec_close_returned:
     DEBUG_WRITE exec_close_returned_error_message, exec_close_returned_error_message_end
     b .Lhalt
@@ -1321,6 +1356,12 @@ test_fail_exec_stack_frame_after_one_path_end:
 test_fail_exec_publish_path:
     .ascii "test-fail-exec-publish"
 test_fail_exec_publish_path_end:
+test_mark_exec_handle_in_progress_path:
+    .ascii "test-mark-exec-handle-in-progress"
+test_mark_exec_handle_in_progress_path_end:
+test_release_exec_handle_in_progress_path:
+    .ascii "test-release-exec-handle-in-progress"
+test_release_exec_handle_in_progress_path_end:
 
 .align 2
 force_kill_command:
@@ -1633,6 +1674,15 @@ exec_stack_publish_failure_message_end:
 exec_stack_publish_rollback_message:
     .ascii "ARMV7: EXEC STACK PUBLISH ROLLBACK VERIFIED\r\n"
 exec_stack_publish_rollback_message_end:
+exec_handle_busy_message:
+    .ascii "ARMV7: EXEC HANDLE BUSY WRITE REJECTED\r\n"
+exec_handle_busy_message_end:
+exec_handle_restored_message:
+    .ascii "ARMV7: EXEC HANDLE RESTORED AFTER BUSY PROBE\r\n"
+exec_handle_restored_message_end:
+exec_handle_busy_error_message:
+    .ascii "ARMV7: EXEC HANDLE BUSY PROBE FAILED\r\n"
+exec_handle_busy_error_message_end:
 exec_stack_rollback_error_message:
     .ascii "ARMV7: EXEC STACK PARTIAL MAPPING ROLLBACK FAILED\r\n"
 exec_stack_rollback_error_message_end:
