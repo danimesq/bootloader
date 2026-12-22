@@ -1369,6 +1369,9 @@ worker_entry:
     svc #0
     b .Lworker_loop
 
+    /* Keep worker_entry's literal references within ARM's PC-relative range. */
+    .ltorg
+
 entry_message:
     .ascii "ARMV7: USERSPACE ENTRY SVC WRITE PASSED\r\n"
 entry_message_end:
