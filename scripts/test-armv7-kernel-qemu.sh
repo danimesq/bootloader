@@ -270,7 +270,7 @@ if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
         "ARMV7: EARLY UART READY"
         "ARMV7: PAGE TABLE ACTIVE"
         "ARMV7: DEVICES INIT"
-        "ARMV7: FDT IRQ CONTROLLER INIT REJECTED"
+        "FDT IRQ controller initialization was rejected: Invalid argument"
         "ARMV7: DEVICES READY"
         "ARMV7: KMAIN HANDOFF"
         "ARMV7: KMAIN ENTERED"
@@ -298,7 +298,7 @@ done
 
 if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
     devices_init_line="$(grep -n -m1 -F "ARMV7: DEVICES INIT" "$QEMU_LOG" | cut -d: -f1)"
-    reject_line="$(grep -n -m1 -F "ARMV7: FDT IRQ CONTROLLER INIT REJECTED" "$QEMU_LOG" | cut -d: -f1)"
+    reject_line="$(grep -n -m1 -F "FDT IRQ controller initialization was rejected: Invalid argument" "$QEMU_LOG" | cut -d: -f1)"
     devices_ready_line="$(grep -n -m1 -F "ARMV7: DEVICES READY" "$QEMU_LOG" | cut -d: -f1)"
     kmain_handoff_line="$(grep -n -m1 -F "ARMV7: KMAIN HANDOFF" "$QEMU_LOG" | cut -d: -f1)"
     kmain_line="$(grep -n -m1 -F "ARMV7: KMAIN ENTERED" "$QEMU_LOG" | cut -d: -f1)"
