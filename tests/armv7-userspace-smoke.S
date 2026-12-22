@@ -23,15 +23,52 @@
     blt .Lwrite_failed
 .endm
 
+/* Trace one ProcScheme dup_into with source, path, destination, raw result and errno. */
+.macro TRACE_PROC_OPEN source, path, path_end, destination
+    push {r4-r8,lr}
+    mov r4, \source
+    mov r5, \destination
+    ldr r6, =\path
+    mov r0, r4
+    mov r1, r6
+    ldr r2, =\path_end
+    sub r2, r2, r6
+    mov r3, r5
+    ldr r7, =0x201003dc
+    svc #0
+    mov r8, r0
+    DEBUG_WRITE proc_open_trace_prefix, proc_open_trace_prefix_end
+    DEBUG_WRITE \path, \path_end
+    DEBUG_WRITE proc_open_trace_source, proc_open_trace_source_end
+    DEBUG_WRITE proc_open_trace_hex_prefix, proc_open_trace_hex_prefix_end
+    mov r0, r4
+    bl .Ltrace_hex32
+    DEBUG_WRITE proc_open_trace_destination, proc_open_trace_destination_end
+    DEBUG_WRITE proc_open_trace_hex_prefix, proc_open_trace_hex_prefix_end
+    mov r0, r5
+    bl .Ltrace_hex32
+    DEBUG_WRITE proc_open_trace_result, proc_open_trace_result_end
+    DEBUG_WRITE proc_open_trace_hex_prefix, proc_open_trace_hex_prefix_end
+    mov r0, r8
+    bl .Ltrace_hex32
+    cmp r8, #0
+    bge .Lproc_open_trace_no_errno\@
+    DEBUG_WRITE proc_open_trace_errno, proc_open_trace_errno_end
+    DEBUG_WRITE proc_open_trace_hex_prefix, proc_open_trace_hex_prefix_end
+    rsb r0, r8, #0
+    bl .Ltrace_hex32
+.Lproc_open_trace_no_errno\@:
+    DEBUG_WRITE proc_open_trace_newline, proc_open_trace_newline_end
+    mov r0, r8
+    pop {r4-r8,lr}
+    b .Lproc_open_trace_pool_after\@
+    .ltorg
+.Lproc_open_trace_pool_after\@:
+.endm
+
 /* Arm and consume one ProcScheme context-creation failpoint. */
 .macro EXPECT_CONTEXT_CREATE_FAILURE path, path_end, marker, marker_end
-    mov r0, r10
-    ldr r1, =\path
-    ldr r2, =\path_end
-    sub r2, r2, r1
-    mov r3, #10
-    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
-    svc #0
+    TRACE_PROC_OPEN r10, \path, \path_end, #10
     cmp r0, #0
     blt .Lproc_open_failed
     mov r0, #10
@@ -40,25 +77,14 @@
     cmp r0, #0
     blt .Lclose_failed
 
-    mov r0, r10
-    ldr r1, =new_context_path
-    mov r2, #11
-    mov r3, #11
-    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
-    svc #0
+    TRACE_PROC_OPEN r10, new_context_path, new_context_path_end, #11
     cmn r0, #12                 /* -ENOMEM: injected creation failure */
     bne .Lcreate_failpoint_unexpected
     DEBUG_WRITE \marker, \marker_end
 .endm
 
 .macro ARM_ADDRSPACE_CONFIG_FAILURE
-    mov r0, r10
-    ldr r1, =test_fail_addrspace_config_path
-    ldr r2, =test_fail_addrspace_config_path_end
-    sub r2, r2, r1
-    mov r3, #10
-    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
-    svc #0
+    TRACE_PROC_OPEN r10, test_fail_addrspace_config_path, test_fail_addrspace_config_path_end, #10
     cmp r0, #0
     blt .Lproc_open_failed
     mov r0, #10
@@ -173,22 +199,12 @@ armv7_smoke_parent_entry:
 .Lafter_initial_failpoint_pool:
 
     /* Open A's cur-context handle as fd 2. */
-    mov r0, r10
-    ldr r1, =cur_context_path
-    mov r2, #11
-    mov r3, #2
-    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
-    svc #0
+    TRACE_PROC_OPEN r10, cur_context_path, cur_context_path_end, #2
     cmp r0, #0
     blt .Lproc_open_failed
 
     /* Obtain A's address-space handle as fd 4. */
-    mov r0, #2
-    ldr r1, =addrspace_path
-    mov r2, #9
-    mov r3, #4
-    ldr r7, =0x201003dc
-    svc #0
+    TRACE_PROC_OPEN #2, addrspace_path, addrspace_path_end, #4
     cmp r0, #0
     blt .Lproc_open_failed
 
@@ -216,21 +232,11 @@ armv7_smoke_parent_entry:
      */
     ARM_ADDRSPACE_CONFIG_FAILURE
 
-    mov r0, r10
-    ldr r1, =new_context_path
-    mov r2, #11
-    mov r3, #3
-    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
-    svc #0
+    TRACE_PROC_OPEN r10, new_context_path, new_context_path_end, #3
     cmp r0, #0
     blt .Lproc_open_failed
 
-    mov r0, #3
-    ldr r1, =current_addrspace_path
-    mov r2, #17
-    mov r3, #5
-    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
-    svc #0
+    TRACE_PROC_OPEN #3, current_addrspace_path, current_addrspace_path_end, #5
     cmp r0, #0
     blt .Lproc_open_failed
 
@@ -287,31 +293,16 @@ armv7_smoke_parent_entry:
      * The child's filetable is explicitly joined to A's table before its
      * thread and filetable capabilities are opened.
      */
-    mov r0, r10
-    ldr r1, =new_context_path
-    mov r2, #11
-    mov r3, #3
-    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
-    svc #0
+    TRACE_PROC_OPEN r10, new_context_path, new_context_path_end, #3
     cmp r0, #0
     blt .Lproc_open_failed
 
     /* Open A's thread-0 and a filetable handle tied to A's real table. */
-    mov r0, #2
-    ldr r1, =thread_zero_path
-    mov r2, #8
-    mov r3, #8
-    ldr r7, =0x201003dc
-    svc #0
+    TRACE_PROC_OPEN #2, thread_zero_path, thread_zero_path_end, #8
     cmp r0, #0
     blt .Lproc_open_failed
 
-    mov r0, #8
-    ldr r1, =filetable_binary_path
-    mov r2, #16
-    mov r3, #10
-    ldr r7, =0x201003dc
-    svc #0
+    TRACE_PROC_OPEN #8, filetable_binary_path, filetable_binary_path_end, #10
     cmp r0, #0
     blt .Lproc_open_failed
 
@@ -319,12 +310,7 @@ armv7_smoke_parent_entry:
      * Point B at A's existing FileTable handle, not a copied filetable.
      * current-filetable changes B's Context.files to the same Arc as A.
      */
-    mov r0, #3
-    ldr r1, =current_filetable_path
-    mov r2, #17
-    mov r3, #13
-    ldr r7, =0x201003dc
-    svc #0
+    TRACE_PROC_OPEN #3, current_filetable_path, current_filetable_path_end, #13
     cmp r0, #0
     blt .Lproc_open_failed
 
@@ -345,30 +331,15 @@ armv7_smoke_parent_entry:
     blt .Lproc_config_failed
 
     /* Open B's current addrspace, status and start handles. */
-    mov r0, #3
-    ldr r1, =current_addrspace_path
-    mov r2, #17
-    mov r3, #5
-    ldr r7, =0x201003dc
-    svc #0
+    TRACE_PROC_OPEN #3, current_addrspace_path, current_addrspace_path_end, #5
     cmp r0, #0
     blt .Lproc_open_failed
 
-    mov r0, #3
-    ldr r1, =status_path
-    mov r2, #6
-    mov r3, #7
-    ldr r7, =0x201003dc
-    svc #0
+    TRACE_PROC_OPEN #3, status_path, status_path_end, #7
     cmp r0, #0
     blt .Lproc_open_failed
 
-    mov r0, #3
-    ldr r1, =start_path
-    mov r2, #5
-    mov r3, #6
-    ldr r7, =0x201003dc
-    svc #0
+    TRACE_PROC_OPEN #3, start_path, start_path_end, #6
     cmp r0, #0
     blt .Lproc_open_failed
 
@@ -377,24 +348,17 @@ armv7_smoke_parent_entry:
      * into the upper table. relibc_start_v1 can then adopt both capabilities
      * before FILETABLE has been initialized.
      */
-    mov r0, #3
-    ldr r1, =thread_zero_path
-    mov r2, #8
     ldr r3, =upper_thread_fd
     ldr r3, [r3]
-    ldr r7, =0x201003dc
-    svc #0
+    TRACE_PROC_OPEN #3, thread_zero_path, thread_zero_path_end, r3
     cmp r0, #0
     blt .Lproc_open_failed
 
     ldr r0, =upper_thread_fd
     ldr r0, [r0]
-    ldr r1, =filetable_binary_path
-    mov r2, #16
     ldr r3, =upper_filetable_fd
     ldr r3, [r3]
-    ldr r7, =0x201003dc
-    svc #0
+    TRACE_PROC_OPEN r0, filetable_binary_path, filetable_binary_path_end, r3
     cmp r0, #0
     blt .Lproc_open_failed
 
@@ -604,23 +568,13 @@ armv7_smoke_parent_entry:
     .ltorg
 .Lcreate_worker:
     /* Create the next B; fd 3 is reused only after the prior B is destroyed. */
-    mov r0, r10
-    ldr r1, =new_context_path
-    mov r2, #11
-    mov r3, #3
-    ldr r7, =0x201003dc
-    svc #0
+    TRACE_PROC_OPEN r10, new_context_path, new_context_path_end, #3
     cmp r0, #0
     blt .Lproc_open_failed
     DEBUG_WRITE proc_open_message, proc_open_message_end
 
     /* Open B's deferred current-addrspace switch handle as fd 5. */
-    mov r0, #3
-    ldr r1, =current_addrspace_path
-    mov r2, #17
-    mov r3, #5
-    ldr r7, =0x201003dc
-    svc #0
+    TRACE_PROC_OPEN #3, current_addrspace_path, current_addrspace_path_end, #5
     cmp r0, #0
     blt .Lproc_open_failed
 
@@ -649,12 +603,7 @@ armv7_smoke_parent_entry:
     blt .Lproc_config_failed
 
     /* Open and write B's start handle. */
-    mov r0, #3
-    ldr r1, =start_path
-    mov r2, #5
-    mov r3, #6
-    ldr r7, =0x201003dc
-    svc #0
+    TRACE_PROC_OPEN #3, start_path, start_path_end, #6
     cmp r0, #0
     blt .Lproc_open_failed
     mov r0, #6
@@ -702,12 +651,7 @@ armv7_smoke_parent_entry:
     DEBUG_WRITE worker_progress_message, worker_progress_message_end
 
     /* Open B's status handle and request non-self ForceKill. */
-    mov r0, #3
-    ldr r1, =status_path
-    mov r2, #6
-    mov r3, #7
-    ldr r7, =0x201003dc
-    svc #0
+    TRACE_PROC_OPEN #3, status_path, status_path_end, #7
     cmp r0, #0
     blt .Lproc_open_failed
     mov r0, #7
@@ -742,12 +686,7 @@ armv7_smoke_parent_entry:
     DEBUG_WRITE counter_frozen_message, counter_frozen_message_end
 
     /* A dead context must not be restartable through a fresh start handle. */
-    mov r0, #3
-    ldr r1, =start_path
-    mov r2, #5
-    mov r3, #8
-    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
-    svc #0
+    TRACE_PROC_OPEN #3, start_path, start_path_end, #8
     cmp r0, #0
     blt .Lproc_open_failed
     mov r0, #8
@@ -922,12 +861,7 @@ armv7_smoke_parent_entry:
     str r1, [r0]
 
     /* A live thread capability owned by another context must also be rejected. */
-    mov r0, r10
-    ldr r1, =new_context_path
-    mov r2, #11
-    mov r3, #10
-    ldr r7, =0x201003dc
-    svc #0
+    TRACE_PROC_OPEN r10, new_context_path, new_context_path_end, #10
     cmp r0, #0
     blt .Lproc_open_failed
     ldr r0, =exec_auxv_thread_fd_value
@@ -1097,6 +1031,32 @@ armv7_smoke_parent_entry:
 
 .Lwrite_failed:
     b .Lhalt
+
+/* Print one 32-bit value as eight lowercase hexadecimal digits. */
+.Ltrace_hex32:
+    push {r1-r3,r7,r12,lr}
+    mov r3, r0
+    ldr r1, =proc_open_trace_hex
+    mov r2, #8
+.Ltrace_hex32_loop:
+    mov r0, r3, lsr #28
+    cmp r0, #9
+    addls r0, r0, #48
+    addhi r0, r0, #87
+    strb r0, [r1], #1
+    mov r3, r3, lsl #4
+    subs r2, r2, #1
+    bne .Ltrace_hex32_loop
+    ldr r0, =proc_open_trace_hex
+    mov r1, #8
+    ldr r7, =0x21000004         /* SYS_WRITE */
+    svc #0
+    pop {r1-r3,r7,r12,lr}
+    bx lr
+    b .Ltrace_hex32_pool_after
+    .ltorg
+.Ltrace_hex32_pool_after:
+
 .Lfmap_failed:
     DEBUG_WRITE fmap_error_message, fmap_error_message_end
     b .Lhalt
@@ -1174,26 +1134,35 @@ empty_path:
     .byte 0
 cur_context_path:
     .ascii "cur-context"
+cur_context_path_end:
 new_context_path:
     .ascii "new-context"
+new_context_path_end:
 thread_zero_path:
     .ascii "thread-0"
+thread_zero_path_end:
 current_filetable_path:
     .ascii "current-filetable"
+current_filetable_path_end:
 addrspace_path:
     .ascii "addrspace"
+addrspace_path_end:
 addrspace_empty_path:
     .ascii "empty"
 current_addrspace_path:
     .ascii "current-addrspace"
+current_addrspace_path_end:
 start_path:
     .ascii "start"
+start_path_end:
 status_path:
     .ascii "status"
+status_path_end:
 open_via_dup_path:
     .ascii "open_via_dup"
 filetable_binary_path:
     .ascii "filetable-binary"
+filetable_binary_path_end:
 current_addrspace_exec_path:
     .ascii "current-addrspace-exec"
 test_fail_context_after_init_path:
@@ -1298,6 +1267,30 @@ fmap_error_message_end:
 proc_missing_message:
     .ascii "ARMV7: USERSPACE PROC SCHEME MISSING\r\n"
 proc_missing_message_end:
+proc_open_trace_prefix:
+    .ascii "ARMV7: PROC OPEN path="
+proc_open_trace_prefix_end:
+proc_open_trace_source:
+    .ascii " src="
+proc_open_trace_source_end:
+proc_open_trace_destination:
+    .ascii " dst="
+proc_open_trace_destination_end:
+proc_open_trace_result:
+    .ascii " ret="
+proc_open_trace_result_end:
+proc_open_trace_errno:
+    .ascii " errno="
+proc_open_trace_errno_end:
+proc_open_trace_hex_prefix:
+    .ascii "0x"
+proc_open_trace_hex_prefix_end:
+proc_open_trace_newline:
+    .ascii "\r\n"
+proc_open_trace_newline_end:
+.align 2
+proc_open_trace_hex:
+    .space 8
 proc_open_error_message:
     .ascii "ARMV7: USERSPACE PROC OPEN FAILED\r\n"
 proc_open_error_message_end:
