@@ -526,6 +526,7 @@ for marker in \
     assert_equal_fields "$marker" used_before used_after
 done
 assert_field_value "ARMV7: EXEC STACK FRAME ALLOCATION FAILPOINT CLEAN" mapped_pages 1
+assert_true_field "ARMV7: EXEC STACK PUBLISH FAILPOINT CLEAN" handle_restored
 
 # A is the final owner. Its self-ForceKill must close the active unpositioned
 # status handle, clean the shared address space and finally destroy its Context.
