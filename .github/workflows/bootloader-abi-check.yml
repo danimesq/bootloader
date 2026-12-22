@@ -4,7 +4,7 @@ on:
   push:
     branches: [armv7-kernel-handoff-abi, armv7-forcekill-lifecycle-hardening, armv7/relibc-crt0-process-smoke-20261220]
   pull_request:
-    branches: [main, master]
+    branches: [main, master, armv7-forcekill-lifecycle-hardening]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
