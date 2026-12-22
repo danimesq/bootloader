@@ -141,6 +141,10 @@ jobs:
           cargo rustc --bin kernel --manifest-path Cargo.toml --target armv7a-none-eabi --release -Z build-std=core,alloc -Zbuild-std-features=compiler-builtins-mem --features=armv7-forcekill-probe -- -C link-arg=-T -C link-arg=linkers/armv7.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 --emit link=build/armv7/kernel.elf
       - name: Build the production ARMv7 bootloader
         run: make TARGET=armv7a-none-eabi production-loader
+      - name: Install AArch32 cross-compilation tools for Relibc
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes gcc-arm-none-eabi jq
       - name: Build production Relibc and CRT0 for AArch32 Redox
         working-directory: relibc
         env:
