@@ -962,14 +962,65 @@ armv7_smoke_parent_entry:
     ldr r0, =exec_auxv_proc_fd_value
     str r10, [r0]
 
+    /*
+     * Force a mid-range collision: the kernel should map the first stack page,
+     * reject the preoccupied second page, and roll back the first page.
+     */
+    mov r0, #11
+    ldr r1, =exec_stack_conflict_mmap
+    mov r2, #24
+    ldr r7, =0x21000004         /* SYS_WRITE: pre-map stack page 2 */
+    svc #0
+    ldr r1, =0x7ffe1000
+    cmp r0, r1
+    bne .Lexec_stack_rollback_failed
+
     mov r0, #8
     ldr r1, =exec_stack_request
     ldr r2, =EXEC_STACK_REQUEST_SIZE
-    ldr r7, =0x21000004         /* SYS_WRITE: install argc/argv/envp/auxv */
+    ldr r7, =0x21000004         /* SYS_WRITE: expected EEXIST on stack page 2 */
+    svc #0
+    cmn r0, #17                 /* -EEXIST */
+    bne .Lexec_stack_rollback_failed
+    DEBUG_WRITE exec_stack_collision_message, exec_stack_collision_message_end
+
+    /* Re-map page 1 with NOREPLACE to prove the failed exec released it. */
+    mov r0, #11
+    ldr r1, =exec_stack_prefix_probe_mmap
+    mov r2, #24
+    ldr r7, =0x21000004
+    svc #0
+    ldr r1, =0x7ffe0000
+    cmp r0, r1
+    bne .Lexec_stack_rollback_failed
+
+    mov r0, #11
+    ldr r1, =exec_stack_prefix_probe_munmap
+    mov r2, #12
+    ldr r7, =0x21000004
+    svc #0
+    cmp r0, #12
+    bne .Lexec_stack_rollback_failed
+
+    /* Remove the deliberate collision, then retry the exact same exec request. */
+    mov r0, #11
+    ldr r1, =exec_stack_conflict_munmap
+    mov r2, #12
+    ldr r7, =0x21000004
+    svc #0
+    cmp r0, #12
+    bne .Lexec_stack_rollback_failed
+    DEBUG_WRITE exec_stack_rollback_message, exec_stack_rollback_message_end
+
+    mov r0, #8
+    ldr r1, =exec_stack_request
+    ldr r2, =EXEC_STACK_REQUEST_SIZE
+    ldr r7, =0x21000004         /* SYS_WRITE: retry argc/argv/envp/auxv */
     svc #0
     ldr r1, =EXEC_STACK_REQUEST_SIZE
     cmp r0, r1
     bne .Lexec_request_failed
+    DEBUG_WRITE exec_stack_retry_message, exec_stack_retry_message_end
 
     /* The exec selection owns its Arc now; close the temporary target FD. */
     mov r0, #11
@@ -1020,6 +1071,9 @@ armv7_smoke_parent_entry:
     b .Lhalt
 .Lexec_request_failed:
     DEBUG_WRITE exec_request_error_message, exec_request_error_message_end
+    b .Lhalt
+.Lexec_stack_rollback_failed:
+    DEBUG_WRITE exec_stack_rollback_error_message, exec_stack_rollback_error_message_end
     b .Lhalt
 .Lexec_close_returned:
     DEBUG_WRITE exec_close_returned_error_message, exec_close_returned_error_message_end
@@ -1471,6 +1525,18 @@ exec_transfer_error_message_end:
 exec_image_transferred_message:
     .ascii "ARMV7: CURRENT-ADDRSPACE-EXEC IMAGE PAGE TRANSFERRED\r\n"
 exec_image_transferred_message_end:
+exec_stack_collision_message:
+    .ascii "ARMV7: EXEC STACK MID-RANGE COLLISION REJECTED\\r\\n"
+exec_stack_collision_message_end:
+exec_stack_rollback_message:
+    .ascii "ARMV7: EXEC STACK PREFIX ROLLBACK VERIFIED\\r\\n"
+exec_stack_rollback_message_end:
+exec_stack_retry_message:
+    .ascii "ARMV7: EXEC STACK RETRY AFTER ROLLBACK PASSED\\r\\n"
+exec_stack_retry_message_end:
+exec_stack_rollback_error_message:
+    .ascii "ARMV7: EXEC STACK PARTIAL MAPPING ROLLBACK FAILED\\r\\n"
+exec_stack_rollback_error_message_end:
 
 .align 2
 exec_source_scratch_mmap:
@@ -1492,6 +1558,30 @@ exec_new_addrspace_mprotect:
     .word 0x70000000
     .word 0x1000
     .word 0x00050000             /* PROT_READ|PROT_EXEC */
+
+.align 2
+exec_stack_conflict_mmap:
+    .word 0                      /* ADDRSPACE_OP_MMAP */
+    .word 0xffffffff             /* anonymous mapping in target address space */
+    .word 0
+    .word 0x7ffe1000             /* second page of requested exec stack */
+    .word 0x1000
+    .word 0x0006000e             /* PROT_READ|WRITE|MAP_PRIVATE|FIXED_NOREPLACE */
+exec_stack_prefix_probe_mmap:
+    .word 0
+    .word 0xffffffff
+    .word 0
+    .word 0x7ffe0000             /* first page must have been rolled back */
+    .word 0x1000
+    .word 0x0006000e
+exec_stack_prefix_probe_munmap:
+    .word 1                      /* ADDRSPACE_OP_MUNMAP */
+    .word 0x7ffe0000
+    .word 0x1000
+exec_stack_conflict_munmap:
+    .word 1                      /* ADDRSPACE_OP_MUNMAP */
+    .word 0x7ffe1000
+    .word 0x1000
 
 .align 2
 exec_stack_request:
