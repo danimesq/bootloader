@@ -1335,7 +1335,13 @@ armv7_smoke_parent_entry:
     blt .Lclose_failed
     DEBUG_WRITE exec_race_source_close_done_message, exec_race_source_close_done_message_end
 
+    /*
+     * GNU as emits the pending address literals at .ltorg. The parent runs
+     * straight into the next block, so branch around that pool explicitly.
+     */
+    b .Lafter_exec_race_literal_pool
     .ltorg
+.Lafter_exec_race_literal_pool:
 
     /*
      * Fail publication after all stack pages have been mapped. The kernel
