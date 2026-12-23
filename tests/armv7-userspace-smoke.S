@@ -161,8 +161,10 @@ armv7_smoke_parent_entry:
     add r0, r0, #8
     add r2, r2, #1
     b .Lproc_find
-.Lproc_found:
+ .Lproc_found:
     ldr r10, [r0, #4]           /* kernel.proc root capability */
+    ldr r1, =proc_root_fd
+    str r10, [r1]
 
     /* Context construction must unwind every partially allocated stage. */
     EXPECT_CONTEXT_CREATE_FAILURE test_fail_context_after_init_path, test_fail_context_after_init_path_end, context_create_after_init_message, context_create_after_init_message_end
@@ -772,11 +774,14 @@ armv7_smoke_parent_entry:
     blt .Lexec_open_via_dup_failed
     DEBUG_WRITE exec_open_via_dup_message, exec_open_via_dup_message_end
 
-    /* Keep status and filetable capabilities in the active file table. */
+    /*
+     * Keep the status capability outside the worker's shared-filetable slots.
+     * The two-Context worker reuses fd 5 for current-addrspace.
+     */
     mov r0, #9
     ldr r1, =status_path
     mov r2, #6
-    mov r3, #5
+    mov r3, #19
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
@@ -951,12 +956,22 @@ armv7_smoke_parent_entry:
     cmp r0, #16
     bne .Lexec_protect_failed
 
-    /* The active Context still owns the old address space; drop only its FD. */
+    /*
+     * Keep the source address-space handle fd 6 alive for the second Context.
+     * Its preallocated replacement page must be included in the frame baseline
+     * before the exec writer begins mapping its stack.
+     */
     mov r0, #6
-    ldr r7, =0x20000006         /* SYS_CLOSE */
+    ldr r1, =exec_race_source_mmap
+    mov r2, #24
+    ldr r7, =0x21000004
     svc #0
-    cmp r0, #0
-    blt .Lclose_failed
+    ldr r1, =0x71001000
+    cmp r0, r1
+    bne .Lexec_race_failed
+    ldr r1, =0x71001000
+    ldr r2, =0x5a5aa5a5
+    str r2, [r1]
 
     /* proc_fd comes from the real kernel Proc authority descriptor. */
     ldr r0, =exec_auxv_proc_fd_value
@@ -1034,10 +1049,17 @@ armv7_smoke_parent_entry:
     DEBUG_WRITE exec_stack_frame_rollback_message, exec_stack_frame_rollback_message_end
 
     /*
-     * Fail publication after all stack pages have been mapped. The kernel
-     * must unmap the complete stack and restore the exec handle for retry.
+     * Two-Context exec publication/rollback race. B shares A's filetable and
+     * source address space, waits until A has mapped the new stack, then
+     * unmaps that range and transfers a preallocated distinct grant into it.
      */
-    TRACE_PROC_OPEN r10, test_fail_exec_publish_path, test_fail_exec_publish_path_end, #12
+    ldr r0, =exec_race_worker_done
+    mov r1, #0
+    str r1, [r0]
+    ldr r0, =exec_race_worker_heartbeat
+    str r1, [r0]
+
+    TRACE_PROC_OPEN r10, test_arm_exec_publish_pause_path, test_arm_exec_publish_pause_path_end, #12
     cmp r0, #0
     blt .Lproc_open_failed
     mov r0, #12
@@ -1046,11 +1068,318 @@ armv7_smoke_parent_entry:
     cmp r0, #0
     blt .Lclose_failed
 
+    DEBUG_WRITE exec_publish_failpoint_open_begin_message, exec_publish_failpoint_open_begin_message_end
+    TRACE_PROC_OPEN r10, test_fail_exec_publish_path, test_fail_exec_publish_path_end, #12
+    cmp r0, #0
+    blt .Lproc_open_failed
+    DEBUG_WRITE exec_publish_failpoint_open_done_message, exec_publish_failpoint_open_done_message_end
+    mov r0, #12
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    TRACE_PROC_OPEN r10, new_context_path, new_context_path_end, #3
+    cmp r0, #0
+    blt .Lproc_open_failed
+
+    /* Match the existing CRT0 worker setup: share filetable before addrspace. */
+    TRACE_PROC_OPEN #3, current_filetable_path, current_filetable_path_end, #15
+    cmp r0, #0
+    blt .Lproc_open_failed
+    ldr r1, =shared_filetable_fd
+    mov r2, #7                  /* A's filetable-binary descriptor */
+    str r2, [r1]
+    mov r0, #15
+    ldr r1, =shared_filetable_fd
+    mov r2, #4
+    ldr r7, =0x21000004
+    svc #0
+    cmp r0, #0
+    blt .Lproc_config_failed
+    mov r0, #15
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    TRACE_PROC_OPEN #3, current_addrspace_path, current_addrspace_path_end, #5
+    cmp r0, #0
+    blt .Lproc_open_failed
+    ldr r1, =worker_addrspace_config
+    mov r2, #6                  /* A's retained source AddrSpace handle */
+    str r2, [r1]
+    ldr r2, =worker_stack_top
+    ldr r2, [r2]
+    str r2, [r1, #4]
+    ldr r2, =exec_race_worker_entry
+    str r2, [r1, #8]
+    mov r0, #5
+    ldr r1, =worker_addrspace_config
+    mov r2, #12
+    ldr r7, =0x21000004
+    svc #0
+    cmp r0, #0
+    blt .Lproc_config_failed
+    mov r0, #5
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    TRACE_PROC_OPEN #3, status_path, status_path_end, #17
+    cmp r0, #0
+    blt .Lproc_open_failed
+    TRACE_PROC_OPEN #3, start_path, start_path_end, #16
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #16
+    ldr r1, =start_payload
+    mov r2, #4
+    ldr r7, =0x21000004
+    svc #0
+    cmp r0, #0
+    blt .Lproc_start_failed
+    mov r0, #16
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    /* A's exec writer reaches the rendezvous after mapping the complete stack. */
     mov r0, #8
     ldr r1, =exec_stack_request
     ldr r2, =EXEC_STACK_REQUEST_SIZE
     ldr r7, =0x21000004
     svc #0
+    cmn r0, #12                 /* injected publication failure => -ENOMEM */
+    bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_publish_failure_message, exec_stack_publish_failure_message_end
+
+.Lexec_race_wait_worker:
+    ldr r0, =exec_race_worker_done
+    ldr r1, [r0]
+    cmp r1, #1
+    beq .Lexec_race_worker_done
+    cmp r1, #2
+    beq .Lexec_race_failed
+    ldr r7, =158                /* SYS_YIELD */
+    svc #0
+    b .Lexec_race_wait_worker
+
+.Lexec_race_worker_done:
+    /* Read the kernel's post-rollback grant/frame/Arc snapshot. */
+    TRACE_PROC_OPEN r10, test_read_exec_rollback_stats_path, test_read_exec_rollback_stats_path_end, #12
+    cmp r0, #0
+    blt .Lproc_open_failed
+    mov r0, #12
+    ldr r1, =exec_rollback_stats
+    mov r2, #60
+    mov r3, #0                  /* SYS_READ2 explicit offset: start of snapshot */
+    mvn r4, #0                  /* use the descriptor's stored read flags */
+    ldr r7, =0x22000023         /* SYS_READ2: FILE | MSLICE | 35 */
+    svc #0
+    /* Preserve and print the actual read result before checking the ABI length. */
+    mov r8, r0
+    DEBUG_WRITE exec_stack_stats_read_return_prefix, exec_stack_stats_read_return_prefix_end
+    mov r0, r8
+    bl .Ltrace_hex32
+    DEBUG_WRITE proc_open_trace_newline, proc_open_trace_newline_end
+    mov r0, r8
+    cmp r0, #60
+    bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_read_message, exec_stack_stats_read_message_end
+
+    ldr r4, =exec_rollback_stats
+    ldr r1, [r4, #0]
+    ldr r2, =0x45585354         /* kernel snapshot signature */
+    cmp r1, r2
+    bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_magic_message, exec_stack_stats_magic_message_end
+    /*
+     * B unmapped only page 0, then installed the replacement. Rollback must
+     * release exactly the remaining 15 exec-owned data frames while leaving
+     * the replacement frame and its still-populated leaf page table allocated.
+     */
+    ldr r1, [r4, #48]           /* free frames immediately before rollback */
+    add r1, r1, #15
+    ldr r2, [r4, #12]           /* free frames after rollback */
+    cmp r1, r2
+    bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_free_message, exec_stack_stats_free_message_end
+    ldr r1, [r4, #52]           /* used frames immediately before rollback */
+    sub r1, r1, #15
+    ldr r2, [r4, #16]           /* used frames after rollback */
+    cmp r1, r2
+    bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_used_message, exec_stack_stats_used_message_end
+    ldr r1, [r4, #56]           /* 15 original grants plus replacement */
+    cmp r1, #16
+    bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_pre_overlap_message, exec_stack_stats_pre_overlap_message_end
+    ldr r1, [r4, #20]           /* same destination AddrSpace Arc references */
+    cmp r1, #3
+    bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_arc_message, exec_stack_stats_arc_message_end
+    ldr r1, [r4, #24]           /* grant_present */
+    cmp r1, #1
+    bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_grant_message, exec_stack_stats_grant_message_end
+    ldr r1, [r4, #28]           /* grant_base */
+    ldr r2, =0x7ffe0000
+    cmp r1, r2
+    bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_base_message, exec_stack_stats_base_message_end
+    ldr r1, [r4, #32]           /* replacement grant is not a contiguous stack grant */
+    cmp r1, #0
+    bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_provider_message, exec_stack_stats_provider_message_end
+    ldr r1, [r4, #36]           /* replacement physical frame differs from stack frame */
+    cmp r1, #0
+    bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_frame_message, exec_stack_stats_frame_message_end
+    ldr r1, [r4, #40]           /* one grant overlaps the stack span */
+    cmp r1, #1
+    bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_overlap_message, exec_stack_stats_overlap_message_end
+    ldr r1, [r4, #44]           /* replacement physical frame remains mapped */
+    mvn r2, #0
+    cmp r1, r2
+    beq .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_live_frame_message, exec_stack_stats_live_frame_message_end
+    DEBUG_WRITE exec_stack_replacement_preserved_message, exec_stack_replacement_preserved_message_end
+    DEBUG_WRITE exec_stack_ownership_accounting_message, exec_stack_ownership_accounting_message_end
+
+    /* The ordinary fixed-NOREPLACE mapping must see the replacement as occupied. */
+    mov r0, #13
+    ldr r1, =exec_race_replacement_probe_mmap
+    mov r2, #24
+    ldr r7, =0x21000004
+    svc #0
+    cmn r0, #17                 /* -EEXIST */
+    bne .Lexec_race_failed
+
+    /* Remove the replacement and release the worker's retained Arc handle. */
+    mov r0, #13
+    ldr r1, =exec_race_replacement_cleanup_munmap
+    mov r2, #12
+    ldr r7, =0x21000004
+    svc #0
+    cmp r0, #12
+    bne .Lexec_race_failed
+    mov r0, #13
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+    mov r0, #12
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+
+    /* ForceKill B after release, prove its heartbeat freezes, and reap it. */
+.Lexec_race_wait_heartbeat:
+    ldr r0, =exec_race_worker_heartbeat
+    ldr r1, [r0]
+    cmp r1, #0
+    bne .Lexec_race_heartbeat_started
+    ldr r7, =158
+    svc #0
+    b .Lexec_race_wait_heartbeat
+.Lexec_race_heartbeat_started:
+    mov r9, r1
+    mov r8, #0
+    mov r0, #17
+    ldr r1, =force_kill_command
+    mov r2, #4
+    ldr r7, =0x21000004
+    svc #0
+    cmp r0, #0
+    blt .Lforcekill_failed
+.Lexec_race_heartbeat_freeze:
+    ldr r7, =158
+    svc #0
+    ldr r0, =exec_race_worker_heartbeat
+    ldr r1, [r0]
+    cmp r1, r9
+    beq .Lexec_race_heartbeat_stable
+    mov r9, r1
+    mov r8, #0
+    b .Lexec_race_heartbeat_freeze
+.Lexec_race_heartbeat_stable:
+    add r8, r8, #1
+    cmp r8, #64
+    blo .Lexec_race_heartbeat_freeze
+    mov r0, #17
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+    mov r0, #3
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lclose_failed
+    DEBUG_WRITE exec_stack_race_worker_reaped_message, exec_stack_race_worker_reaped_message_end
+
+    /* A no longer needs the old source address-space handle. */
+    DEBUG_WRITE exec_race_source_close_begin_message, exec_race_source_close_begin_message_end
+    mov r0, #6
+    ldr r7, =0x20000006
+    svc #0
+    mov r8, r0
+    DEBUG_WRITE exec_race_source_close_result_prefix, exec_race_source_close_result_prefix_end
+    mov r0, r8
+    bl .Ltrace_hex32
+    DEBUG_WRITE proc_open_trace_newline, proc_open_trace_newline_end
+    mov r0, r8
+    cmp r0, #0
+    blt .Lclose_failed
+    DEBUG_WRITE exec_race_source_close_done_message, exec_race_source_close_done_message_end
+
+    /*
+     * GNU as emits the pending address literals at .ltorg. The parent runs
+     * straight into the next block, so branch around that pool explicitly.
+     */
+    b .Lafter_exec_race_literal_pool
+    .ltorg
+.Lafter_exec_race_literal_pool:
+
+    /*
+     * Fail publication after all stack pages have been mapped. The kernel
+     * must unmap the complete stack and restore the exec handle for retry.
+     */
+    DEBUG_WRITE exec_publish_retry_open_begin_message, exec_publish_retry_open_begin_message_end
+    TRACE_PROC_OPEN r10, test_fail_exec_publish_path, test_fail_exec_publish_path_end, #12
+    cmp r0, #0
+    blt .Lproc_open_failed
+    DEBUG_WRITE exec_publish_retry_open_done_message, exec_publish_retry_open_done_message_end
+    mov r0, #12
+    ldr r7, =0x20000006
+    svc #0
+    mov r8, r0
+    DEBUG_WRITE exec_publish_retry_close_result_prefix, exec_publish_retry_close_result_prefix_end
+    mov r0, r8
+    bl .Ltrace_hex32
+    DEBUG_WRITE proc_open_trace_newline, proc_open_trace_newline_end
+    mov r0, r8
+    cmp r0, #0
+    blt .Lclose_failed
+    DEBUG_WRITE exec_publish_retry_close_done_message, exec_publish_retry_close_done_message_end
+
+    DEBUG_WRITE exec_publish_retry_write_begin_message, exec_publish_retry_write_begin_message_end
+    mov r0, #8
+    ldr r1, =exec_stack_request
+    ldr r2, =EXEC_STACK_REQUEST_SIZE
+    ldr r7, =0x21000004
+    svc #0
+    mov r8, r0
+    DEBUG_WRITE exec_publish_retry_write_result_prefix, exec_publish_retry_write_result_prefix_end
+    mov r0, r8
+    bl .Ltrace_hex32
+    DEBUG_WRITE proc_open_trace_newline, proc_open_trace_newline_end
+    mov r0, r8
     cmn r0, #12                 /* injected publication failure */
     bne .Lexec_stack_rollback_failed
     DEBUG_WRITE exec_stack_publish_failure_message, exec_stack_publish_failure_message_end
@@ -1182,8 +1511,11 @@ armv7_smoke_parent_entry:
 .Lexec_request_failed:
     DEBUG_WRITE exec_request_error_message, exec_request_error_message_end
     b .Lhalt
-.Lexec_stack_rollback_failed:
+ .Lexec_stack_rollback_failed:
     DEBUG_WRITE exec_stack_rollback_error_message, exec_stack_rollback_error_message_end
+    b .Lhalt
+.Lexec_race_failed:
+    DEBUG_WRITE exec_stack_race_failed_message, exec_stack_race_failed_message_end
     b .Lhalt
 .Lexec_handle_busy_failed:
     DEBUG_WRITE exec_handle_busy_error_message, exec_handle_busy_error_message_end
@@ -1362,6 +1694,21 @@ test_mark_exec_handle_in_progress_path_end:
 test_release_exec_handle_in_progress_path:
     .ascii "test-release-exec-handle-in-progress"
 test_release_exec_handle_in_progress_path_end:
+test_arm_exec_publish_pause_path:
+    .ascii "test-arm-exec-publish-pause"
+test_arm_exec_publish_pause_path_end:
+test_wait_exec_publish_pause_path:
+    .ascii "test-wait-exec-publish-pause"
+test_wait_exec_publish_pause_path_end:
+test_release_exec_publish_pause_path:
+    .ascii "test-release-exec-publish-pause"
+test_release_exec_publish_pause_path_end:
+test_read_exec_rollback_stats_path:
+    .ascii "test-read-exec-rollback-stats"
+test_read_exec_rollback_stats_path_end:
+test_retain_addrspace_path:
+    .ascii "test-retain"
+test_retain_addrspace_path_end:
 
 .align 2
 force_kill_command:
@@ -1390,6 +1737,14 @@ worker_counter:
     .word 0
 worker_cycle_count:
     .word 0
+proc_root_fd:
+    .word 0
+exec_race_worker_done:
+    .word 0
+exec_race_worker_heartbeat:
+    .word 0
+exec_rollback_stats:
+    .space 60
 
 .align 2
 crt0_initial_sp:
@@ -1411,6 +1766,87 @@ worker_entry:
     b .Lworker_loop
 
     /* Keep worker_entry's literal references within ARM's PC-relative range. */
+    .ltorg
+
+/*
+ * Second schedulable kernel Context for the exec publication/rollback race.
+ * It shares the parent's filetable and source address space.
+ */
+.align 2
+exec_race_worker_entry:
+    ldr r10, =proc_root_fd
+    ldr r10, [r10]
+    TRACE_PROC_OPEN r10, test_wait_exec_publish_pause_path, test_wait_exec_publish_pause_path_end, #18
+    cmp r0, #0
+    blt .Lexec_race_worker_failed
+    mov r0, #18
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lexec_race_worker_failed
+
+    /* Retain the exact inactive destination AddrSpace Arc, not a new empty AS. */
+    mov r0, #11
+    ldr r1, =test_retain_addrspace_path
+    mov r2, #11
+    mov r3, #13
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lexec_race_worker_failed
+
+    mov r0, #13
+    ldr r1, =exec_race_stack_unmap
+    mov r2, #12
+    ldr r7, =0x21000004
+    svc #0
+    cmp r0, #12
+    bne .Lexec_race_worker_failed
+
+    mov r0, #13
+    ldr r1, =exec_race_target_transfer
+    mov r2, #24
+    ldr r7, =0x21000004
+    svc #0
+    ldr r1, =0x7ffe0000
+    cmp r0, r1
+    bne .Lexec_race_worker_failed
+
+    TRACE_PROC_OPEN r10, test_release_exec_publish_pause_path, test_release_exec_publish_pause_path_end, #18
+    cmp r0, #0
+    blt .Lexec_race_worker_failed
+    mov r0, #18
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lexec_race_worker_failed
+
+    ldr r0, =exec_race_worker_done
+    mov r1, #1
+    str r1, [r0]
+    ldr r4, =exec_race_worker_heartbeat
+.Lexec_race_worker_loop:
+    ldr r5, [r4]
+    add r5, r5, #1
+    str r5, [r4]
+    ldr r7, =158
+    svc #0
+    b .Lexec_race_worker_loop
+
+.Lexec_race_worker_failed:
+    /* Never leave the writer parked at the rendezvous after setup failure. */
+    TRACE_PROC_OPEN r10, test_release_exec_publish_pause_path, test_release_exec_publish_pause_path_end, #18
+    mov r0, #18
+    ldr r7, =0x20000006
+    svc #0
+    ldr r0, =exec_race_worker_done
+    mov r1, #2
+    str r1, [r0]
+.Lexec_race_worker_failed_loop:
+    ldr r7, =158
+    svc #0
+    b .Lexec_race_worker_failed_loop
+
     .ltorg
 
 entry_message:
@@ -1674,6 +2110,87 @@ exec_stack_publish_failure_message_end:
 exec_stack_publish_rollback_message:
     .ascii "ARMV7: EXEC STACK PUBLISH ROLLBACK VERIFIED\r\n"
 exec_stack_publish_rollback_message_end:
+exec_stack_replacement_preserved_message:
+    .ascii "ARMV7: EXEC STACK REPLACEMENT PRESERVED AFTER ROLLBACK\r\n"
+exec_stack_replacement_preserved_message_end:
+exec_stack_stats_read_message:
+    .ascii "ARMV7: EXEC STACK SNAPSHOT READ PASSED\r\n"
+exec_stack_stats_read_message_end:
+exec_stack_stats_read_return_prefix:
+    .ascii "ARMV7: EXEC STACK SNAPSHOT READ RETURNED="
+exec_stack_stats_read_return_prefix_end:
+exec_stack_stats_magic_message:
+    .ascii "ARMV7: EXEC STACK SNAPSHOT SIGNATURE PASSED\r\n"
+exec_stack_stats_magic_message_end:
+exec_stack_stats_free_message:
+    .ascii "ARMV7: EXEC STACK SELECTIVE FREE-FRAME DELTA PASSED\r\n"
+exec_stack_stats_free_message_end:
+exec_stack_stats_used_message:
+    .ascii "ARMV7: EXEC STACK SELECTIVE USED-FRAME DELTA PASSED\r\n"
+exec_stack_stats_used_message_end:
+exec_stack_stats_pre_overlap_message:
+    .ascii "ARMV7: EXEC STACK PRE-ROLLBACK GRANT COUNT PASSED\r\n"
+exec_stack_stats_pre_overlap_message_end:
+exec_stack_stats_arc_message:
+    .ascii "ARMV7: EXEC STACK DESTINATION ARC COUNT PASSED\r\n"
+exec_stack_stats_arc_message_end:
+exec_stack_stats_grant_message:
+    .ascii "ARMV7: EXEC STACK REPLACEMENT GRANT PRESENT\r\n"
+exec_stack_stats_grant_message_end:
+exec_stack_stats_base_message:
+    .ascii "ARMV7: EXEC STACK REPLACEMENT GRANT BASE PASSED\r\n"
+exec_stack_stats_base_message_end:
+exec_stack_stats_provider_message:
+    .ascii "ARMV7: EXEC STACK REPLACEMENT PROVIDER PASSED\r\n"
+exec_stack_stats_provider_message_end:
+exec_stack_stats_frame_message:
+    .ascii "ARMV7: EXEC STACK REPLACEMENT FRAME IDENTITY PASSED\r\n"
+exec_stack_stats_frame_message_end:
+exec_stack_stats_overlap_message:
+    .ascii "ARMV7: EXEC STACK POST-ROLLBACK GRANT COUNT PASSED\r\n"
+exec_stack_stats_overlap_message_end:
+exec_stack_stats_live_frame_message:
+    .ascii "ARMV7: EXEC STACK REPLACEMENT FRAME STILL MAPPED\r\n"
+exec_stack_stats_live_frame_message_end:
+exec_stack_ownership_accounting_message:
+    .ascii "ARMV7: EXEC STACK GRANTS FRAMES ARC COUNTS PASSED\r\n"
+exec_stack_ownership_accounting_message_end:
+exec_stack_race_worker_reaped_message:
+    .ascii "ARMV7: EXEC STACK RACE WORKER REAPED\r\n"
+exec_stack_race_worker_reaped_message_end:
+exec_race_source_close_begin_message:
+    .ascii "ARMV7: EXEC RACE SOURCE ADDRSPACE CLOSE BEGIN\r\n"
+exec_race_source_close_begin_message_end:
+exec_race_source_close_result_prefix:
+    .ascii "ARMV7: EXEC RACE SOURCE ADDRSPACE CLOSE RETURNED="
+exec_race_source_close_result_prefix_end:
+exec_race_source_close_done_message:
+    .ascii "ARMV7: EXEC RACE SOURCE ADDRSPACE CLOSE PASSED\r\n"
+exec_race_source_close_done_message_end:
+exec_publish_failpoint_open_begin_message:
+    .ascii "ARMV7: EXEC PUBLISH FAILPOINT OPEN BEGIN\r\n"
+exec_publish_failpoint_open_begin_message_end:
+exec_publish_failpoint_open_done_message:
+    .ascii "ARMV7: EXEC PUBLISH FAILPOINT OPEN PASSED\r\n"
+exec_publish_failpoint_open_done_message_end:
+exec_publish_retry_open_begin_message:
+    .ascii "ARMV7: EXEC PUBLISH RETRY OPEN BEGIN\r\n"
+exec_publish_retry_open_begin_message_end:
+exec_publish_retry_open_done_message:
+    .ascii "ARMV7: EXEC PUBLISH RETRY OPEN PASSED\r\n"
+exec_publish_retry_open_done_message_end:
+exec_publish_retry_close_result_prefix:
+    .ascii "ARMV7: EXEC PUBLISH RETRY CLOSE RETURNED="
+exec_publish_retry_close_result_prefix_end:
+exec_publish_retry_close_done_message:
+    .ascii "ARMV7: EXEC PUBLISH RETRY CLOSE PASSED\r\n"
+exec_publish_retry_close_done_message_end:
+exec_publish_retry_write_begin_message:
+    .ascii "ARMV7: EXEC PUBLISH RETRY WRITE BEGIN\r\n"
+exec_publish_retry_write_begin_message_end:
+exec_publish_retry_write_result_prefix:
+    .ascii "ARMV7: EXEC PUBLISH RETRY WRITE RETURNED="
+exec_publish_retry_write_result_prefix_end:
 exec_handle_busy_message:
     .ascii "ARMV7: EXEC HANDLE BUSY WRITE REJECTED\r\n"
 exec_handle_busy_message_end:
@@ -1686,6 +2203,9 @@ exec_handle_busy_error_message_end:
 exec_stack_rollback_error_message:
     .ascii "ARMV7: EXEC STACK PARTIAL MAPPING ROLLBACK FAILED\r\n"
 exec_stack_rollback_error_message_end:
+exec_stack_race_failed_message:
+    .ascii "ARMV7: EXEC STACK REPLACEMENT ROLLBACK REGRESSION FAILED\r\n"
+exec_stack_race_failed_message_end:
 
 .align 2
 exec_source_scratch_mmap:
@@ -1730,6 +2250,37 @@ exec_stack_prefix_probe_munmap:
 exec_stack_conflict_munmap:
     .word 1                      /* ADDRSPACE_OP_MUNMAP */
     .word 0x7ffe1000
+    .word 0x1000
+
+.align 2
+exec_race_source_mmap:
+    .word 0                      /* ADDRSPACE_OP_MMAP */
+    .word 0xffffffff
+    .word 0
+    .word 0x71001000
+    .word 0x1000
+    .word 0x0006000e             /* PROT_READ|WRITE|MAP_PRIVATE|FIXED_NOREPLACE */
+exec_race_stack_unmap:
+    .word 1                      /* ADDRSPACE_OP_MUNMAP */
+    .word 0x7ffe0000
+    .word 0x1000
+exec_race_target_transfer:
+    .word 3                      /* ADDRSPACE_OP_TRANSFER */
+    .word 6                      /* A's live source address-space handle */
+    .word 0x71001000
+    .word 0x7ffe0000
+    .word 0x1000
+    .word 0x0006000e
+exec_race_replacement_probe_mmap:
+    .word 0
+    .word 0xffffffff
+    .word 0
+    .word 0x7ffe0000
+    .word 0x1000
+    .word 0x0006000e
+exec_race_replacement_cleanup_munmap:
+    .word 1
+    .word 0x7ffe0000
     .word 0x1000
 
 .align 2
@@ -1939,8 +2490,11 @@ exec_fixture_entry:
 
     EXEC_STAGE exec_fixture_forcekill_message, exec_fixture_forcekill_message_end
 
-    /* Preserve the original final self-ForceKill lifecycle assertion. */
-    mov r0, #5
+    /*
+     * fd 19 is the status capability reserved outside the worker's shared
+     * descriptor slots. A successful self-ForceKill never returns.
+     */
+    mov r0, #19
     adr r1, exec_fixture_forcekill_command
     mov r2, #4
     ldr r7, =0x21000004

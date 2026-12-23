@@ -12,6 +12,8 @@ set -euo pipefail
 : "${INITFS_ARCHIVER:=redox-initfs-ar}"
 : "${ARM_AS:=arm-none-eabi-as}"
 : "${ARM_CC:=arm-none-eabi-gcc}"
+: "${ARM_OBJDUMP:=arm-none-eabi-objdump}"
+: "${ARM_NM:=arm-none-eabi-nm}"
 : "${CRT0_LIB:?Set CRT0_LIB to the production AArch32 Redox CRT0 archive}"
 : "${RELIBC_LIB:?Set RELIBC_LIB to the production AArch32 Redox Relibc archive}"
 # Allow the complete kernel's initial LPAE remap and startup path to run
@@ -31,7 +33,7 @@ elif [[ "$QEMU_TEST_MODE" != "positive" ]]; then
     exit 1
 fi
 
-for command in "$QEMU" redoxfs-ar "$INITFS_ARCHIVER" "$ARM_AS" "$ARM_CC" readelf timeout; do
+for command in "$QEMU" redoxfs-ar "$INITFS_ARCHIVER" "$ARM_AS" "$ARM_CC" "$ARM_OBJDUMP" "$ARM_NM" readelf timeout; do
     command -v "$command" >/dev/null 2>&1 || {
         echo "ERROR: required command not found: $command" >&2
         exit 1
@@ -95,6 +97,17 @@ cp "$KERNEL_ELF" "$root/usr/lib/boot/kernel"
     -Wl,--end-group \
     -lgcc \
     -o "$work_dir/userspace-smoke.elf"
+
+# Preserve the exact guest image and disassembly so timeout PCs can be mapped
+# to the AArch32 fixture without rebuilding a different binary.
+diagnostics_dir="$PWD/build/armv7-userspace-diagnostics"
+mkdir -p "$diagnostics_dir"
+cp "$work_dir/userspace-smoke.elf" "$diagnostics_dir/userspace-smoke.elf"
+"$ARM_OBJDUMP" -d -M reg-names-std "$work_dir/userspace-smoke.elf" > "$diagnostics_dir/userspace-smoke.disasm"
+"$ARM_NM" -n "$work_dir/userspace-smoke.elf" > "$diagnostics_dir/userspace-smoke.symbols"
+"$ARM_OBJDUMP" -d -M reg-names-std --start-address=0x8820 --stop-address=0x8870 \
+    "$work_dir/userspace-smoke.elf" > "$diagnostics_dir/pc-0x884c.disasm"
+
 readelf -h "$work_dir/userspace-smoke.elf" | grep -Eq 'Class:[[:space:]]+ELF32'
 readelf -h "$work_dir/userspace-smoke.elf" | grep -Eq 'Machine:[[:space:]]+ARM'
 readelf -A "$work_dir/userspace-smoke.elf" > "$work_dir/userspace-smoke.attributes"
@@ -212,6 +225,9 @@ required_markers=(
     "ARMV7: EXEC STACK FRAME ROLLBACK VERIFIED"
     "ARMV7: EXEC STACK PUBLISH FAILURE REJECTED"
     "ARMV7: EXEC STACK PUBLISH ROLLBACK VERIFIED"
+    "ARMV7: EXEC STACK REPLACEMENT PRESERVED AFTER ROLLBACK"
+    "ARMV7: EXEC STACK GRANTS FRAMES ARC COUNTS PASSED"
+    "ARMV7: EXEC STACK RACE WORKER REAPED"
     "ARMV7: EXEC STACK MID-RANGE COLLISION REJECTED"
     "ARMV7: EXEC STACK PREFIX ROLLBACK VERIFIED"
     "ARMV7: EXEC STACK RETRY AFTER ROLLBACK PASSED"
@@ -266,6 +282,7 @@ failure_markers=(
     "ARMV7: EXEC TEST EMPTY ADDRESS SPACE OPEN FAILED"
     "ARMV7: CURRENT-ADDRSPACE-EXEC STACK REQUEST FAILED"
     "ARMV7: EXEC STACK PARTIAL MAPPING ROLLBACK FAILED"
+    "ARMV7: EXEC STACK REPLACEMENT ROLLBACK REGRESSION FAILED"
     "ARMV7: EXEC HANDLE BUSY PROBE FAILED"
     "ARMV7: CURRENT-ADDRSPACE-EXEC SWITCH DID NOT OCCUR"
     "ARMV7: CURRENT-ADDRSPACE-EXEC ABI STARTUP STACK FAILED"
