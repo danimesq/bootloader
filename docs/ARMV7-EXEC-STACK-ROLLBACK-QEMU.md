@@ -43,3 +43,57 @@ The fixed-kernel full guest run (`51210734628`) then reached the same race and l
 The workflow still failed because the assembly harness branched to `EXEC STACK REPLACEMENT ROLLBACK REGRESSION FAILED` before printing its success markers. The observed kernel values match the intended production behavior, so the remaining issue is an unresolved harness assertion or snapshot ABI/read-layout mismatch.
 
 Bootloader commit `f83a9bddcc5817ab6397f58411f800fa388dc5ac` adds one serial checkpoint after the stats read and after every individual field assertion. Workflow `51225261283` is queued to isolate the comparison. The regression is not green until the exact assertion is corrected and the subsequent worker-reap, partial-failure, collision and retry markers pass.
+
+## Final full-guest verification — 2026-12-23
+
+The outstanding harness and lifecycle issues described in the earlier checkpoint sections are resolved. This section supersedes the earlier statements that the complete guest regression was still pending.
+
+Full workflow [#51348183898](https://github.com/danimesq/bootloader/actions/runs/51348183898) completed with **success across all seven jobs**, including formatting, ARMv7 preflight, standalone Cortex-A7 entry/FDT smoke, production loader build, both UEFI builds, and the production handoff guest.
+
+The production guest job checked out these exact source commits:
+
+- Kernel: `6c77991522c553b716dfdacd89484e05a05e6bd2` (the ownership-scoped rollback implementation).
+- Relibc: `9d1708bf235f60dbeb167f86641b671fe17d13b2`.
+- Bootloader fixture: `f9be88219440d2294d56a286c5c30fbf14e765e2`.
+
+### Concurrent replacement result
+
+The two real scheduler-managed kernel Contexts executed the intended interleaving. The post-rollback snapshot read returned exactly 60 bytes using AArch32 `SYS_READ2` with an explicit offset.
+
+The serial snapshot showed:
+
+- Before rollback: 16 overlapping grants, destination Arc strong count 3, free/used frames 19016/963. The replacement frame differed from the original exec stack frame.
+- After rollback: one overlapping grant remained at `0x7ffe0000`, Arc strong count remained 3, free/used frames were 19031/948.
+- Delta: exactly 15 original exec-owned stack data frames were released; the replacement grant and frame survived.
+
+The guest emitted `EXEC STACK REPLACEMENT PRESERVED AFTER ROLLBACK`, `EXEC STACK GRANTS FRAMES ARC COUNTS PASSED`, and `EXEC STACK RACE WORKER REAPED`.
+
+### Remaining stack and exec acceptance stages
+
+The same full guest also passed:
+
+- Partial data-frame allocation failure after one successful allocation, with rollback verified.
+- Forced publication failure and complete stack rollback.
+- Mid-range collision rejection and prefix rollback.
+- Retry after rollback using the same exec request.
+- Child startup validation for vectors, pointers, argc/argv, envp, auxv state, inherited capabilities and auxv terminator.
+- The production `current-addrspace-exec` ABI startup stack.
+- Final self-ForceKill and context/address-space reclamation: `CONTEXT ADDRESS SPACE REF RELEASED id=2 remaining_strong_refs=0 FINAL`.
+
+The guest used two real kernel-scheduled Contexts, not a pthread runtime test. The Relibc pthread-oriented C harness remains compile-only coverage.
+
+### Harness corrections established by evidence
+
+Three independent fixture defects were isolated and fixed without changing the production rollback algorithm or ABI:
+
+1. The snapshot reader now uses the AArch32 `SYS_READ2` number (`0x22000023`) with offset zero. The earlier number selected the wrong syscall class; the no-offset read path converted its sentinel offset to an empty slice on AArch32.
+2. The parent now branches around the literal pool emitted by `.ltorg` after closing the race worker's source address-space descriptor. The previous fall-through executed literal data as instructions.
+3. The parent's self-ForceKill status capability is held in fd 19, not fd 5. The worker shares the parent's filetable and legitimately reuses fd 5 for its own `current-addrspace` handle. Reusing fd 5 had closed the parent's status handle before exec.
+
+No changes were made to `MappingOwner`, `munmap_owned`, the legacy `current-addrspace` ABI, or the fork handoff.
+
+### Preserved evidence
+
+The successful workflow preserved artifact [`armv7-full-kernel-qemu-evidence` (ID 17669850827)](https://github.com/danimesq/bootloader/actions/runs/51348183898/artifacts/17669850827), containing the full-kernel QEMU logs and trace, malformed-DTB negative logs, the exact guest ELF, full disassembly and symbol table.
+
+PR #5 remains draft pending review. No merge was performed.
