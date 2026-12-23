@@ -1065,9 +1065,11 @@ armv7_smoke_parent_entry:
     cmp r0, #0
     blt .Lclose_failed
 
+    DEBUG_WRITE exec_publish_failpoint_open_begin_message, exec_publish_failpoint_open_begin_message_end
     TRACE_PROC_OPEN r10, test_fail_exec_publish_path, test_fail_exec_publish_path_end, #12
     cmp r0, #0
     blt .Lproc_open_failed
+    DEBUG_WRITE exec_publish_failpoint_open_done_message, exec_publish_failpoint_open_done_message_end
     mov r0, #12
     ldr r7, =0x20000006
     svc #0
@@ -1319,11 +1321,19 @@ armv7_smoke_parent_entry:
     DEBUG_WRITE exec_stack_race_worker_reaped_message, exec_stack_race_worker_reaped_message_end
 
     /* A no longer needs the old source address-space handle. */
+    DEBUG_WRITE exec_race_source_close_begin_message, exec_race_source_close_begin_message_end
     mov r0, #6
     ldr r7, =0x20000006
     svc #0
+    mov r8, r0
+    DEBUG_WRITE exec_race_source_close_result_prefix, exec_race_source_close_result_prefix_end
+    mov r0, r8
+    bl .Ltrace_hex32
+    DEBUG_WRITE proc_open_trace_newline, proc_open_trace_newline_end
+    mov r0, r8
     cmp r0, #0
     blt .Lclose_failed
+    DEBUG_WRITE exec_race_source_close_done_message, exec_race_source_close_done_message_end
 
     .ltorg
 
@@ -2123,6 +2133,21 @@ exec_stack_ownership_accounting_message_end:
 exec_stack_race_worker_reaped_message:
     .ascii "ARMV7: EXEC STACK RACE WORKER REAPED\r\n"
 exec_stack_race_worker_reaped_message_end:
+exec_race_source_close_begin_message:
+    .ascii "ARMV7: EXEC RACE SOURCE ADDRSPACE CLOSE BEGIN\r\n"
+exec_race_source_close_begin_message_end:
+exec_race_source_close_result_prefix:
+    .ascii "ARMV7: EXEC RACE SOURCE ADDRSPACE CLOSE RETURNED="
+exec_race_source_close_result_prefix_end:
+exec_race_source_close_done_message:
+    .ascii "ARMV7: EXEC RACE SOURCE ADDRSPACE CLOSE PASSED\r\n"
+exec_race_source_close_done_message_end:
+exec_publish_failpoint_open_begin_message:
+    .ascii "ARMV7: EXEC PUBLISH FAILPOINT OPEN BEGIN\r\n"
+exec_publish_failpoint_open_begin_message_end:
+exec_publish_failpoint_open_done_message:
+    .ascii "ARMV7: EXEC PUBLISH FAILPOINT OPEN PASSED\r\n"
+exec_publish_failpoint_open_done_message_end:
 exec_handle_busy_message:
     .ascii "ARMV7: EXEC HANDLE BUSY WRITE REJECTED\r\n"
 exec_handle_busy_message_end:
