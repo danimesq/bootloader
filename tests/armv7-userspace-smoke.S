@@ -1172,6 +1172,13 @@ armv7_smoke_parent_entry:
     mov r2, #60
     ldr r7, =0x21000003         /* SYS_READ */
     svc #0
+    /* Preserve and print the actual read result before checking the ABI length. */
+    mov r8, r0
+    DEBUG_WRITE exec_stack_stats_read_return_prefix, exec_stack_stats_read_return_prefix_end
+    mov r0, r8
+    bl .Ltrace_hex32
+    DEBUG_WRITE proc_open_trace_newline, proc_open_trace_newline_end
+    mov r0, r8
     cmp r0, #60
     bne .Lexec_race_failed
     DEBUG_WRITE exec_stack_stats_read_message, exec_stack_stats_read_message_end
@@ -2072,6 +2079,9 @@ exec_stack_replacement_preserved_message_end:
 exec_stack_stats_read_message:
     .ascii "ARMV7: EXEC STACK SNAPSHOT READ PASSED\r\n"
 exec_stack_stats_read_message_end:
+exec_stack_stats_read_return_prefix:
+    .ascii "ARMV7: EXEC STACK SNAPSHOT READ RETURNED="
+exec_stack_stats_read_return_prefix_end:
 exec_stack_stats_magic_message:
     .ascii "ARMV7: EXEC STACK SNAPSHOT SIGNATURE PASSED\r\n"
 exec_stack_stats_magic_message_end:
