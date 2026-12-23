@@ -30,4 +30,8 @@ The test requires the kernel `armv7-forcekill-probe` feature. The `test-retain` 
 
 The workflow `Bootloader ABI, ARMv7 preflight, FDT and memory-map checks` builds the kernel and production loader, assembles the userspace fixture, creates the initfs/RedoxFS disk, and boots the complete stack on QEMU Cortex-A7. The acceptance script requires the replacement-preservation and frame/Arc accounting serial markers.
 
-The regression has not been considered passing until that full-kernel QEMU job completes with all required markers. The kernel's production rollback remains unmodified until the guest demonstrates whether the replacement grant is preserved or removed.
+The first full guest QEMU run (`51207998810`) reproduced the production defect. The serial snapshot showed the transferred replacement grant present before rollback (`grant_present=true`, base `0x7ffe0000`, non-contiguous provider, original-frame mismatch, one overlap) and absent afterward (`grant_present=false`, zero overlaps). Free frames increased by two and used frames decreased by two. The guest emitted `ARMV7: EXEC STACK REPLACEMENT ROLLBACK REGRESSION FAILED`. This confirms the old range-based cleanup removed a replacement grant it did not own.
+
+The kernel correction now assigns a `MappingOwner` identity to every grant installed by the exec stack attempt. That identity is preserved when grants are split. The deferred cleanup unmaps only grants carrying the same owner identity. This production fix is architecture-independent; only the test rendezvous, failpoints, same-Arc retention selector and stats endpoint are ARMv7-gated.
+
+The workflow now pins fixed kernel commit `629cfffae5a808725280ebb40bf7741f37d6b466` and repeats the exact same QEMU interleaving. The regression is not considered fixed until the post-fix guest emits all required replacement-preserved, frame/Arc accounting and worker-reaped markers, then passes the existing partial-frame/collision/retry acceptance checks.
