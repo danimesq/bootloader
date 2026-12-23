@@ -2,7 +2,7 @@ name: Bootloader ABI, ARMv7 preflight, FDT and memory-map checks
 
 on:
   push:
-    branches: [armv7-kernel-handoff-abi, armv7-forcekill-lifecycle-hardening, armv7/relibc-crt0-process-smoke-20261220]
+    branches: [armv7-kernel-handoff-abi, armv7-forcekill-lifecycle-hardening, armv7/relibc-crt0-process-smoke-20261220, armv7/exec-stack-rollback-qemu-20261222]
   pull_request:
     branches: [main, master, armv7-forcekill-lifecycle-hardening]
     paths:
@@ -114,7 +114,8 @@ jobs:
         with:
           repository: danimesq/kernel
           # Pin the paired kernel revision for reproducible ABI/QEMU evidence.
-          ref: 2c0b9cce3be277568577410406aaf59689a2d56a
+          # Pin the kernel with the feature-gated post-map/pre-publish rendezvous and rollback snapshot.
+          ref: 81c8e3662182e1f338a74f5007a2d333ba15b95c
           path: kernel
       - name: Check out the paired AArch32 CRT0 implementation and its workspace submodules
         uses: actions/checkout@v4
