@@ -161,8 +161,10 @@ armv7_smoke_parent_entry:
     add r0, r0, #8
     add r2, r2, #1
     b .Lproc_find
-.Lproc_found:
+ .Lproc_found:
     ldr r10, [r0, #4]           /* kernel.proc root capability */
+    ldr r1, =proc_root_fd
+    str r10, [r1]
 
     /* Context construction must unwind every partially allocated stage. */
     EXPECT_CONTEXT_CREATE_FAILURE test_fail_context_after_init_path, test_fail_context_after_init_path_end, context_create_after_init_message, context_create_after_init_message_end
@@ -951,12 +953,22 @@ armv7_smoke_parent_entry:
     cmp r0, #16
     bne .Lexec_protect_failed
 
-    /* The active Context still owns the old address space; drop only its FD. */
+    /*
+     * Keep the source address-space handle fd 6 alive for the second Context.
+     * Its preallocated replacement page must be included in the frame baseline
+     * before the exec writer begins mapping its stack.
+     */
     mov r0, #6
-    ldr r7, =0x20000006         /* SYS_CLOSE */
+    ldr r1, =exec_race_source_mmap
+    mov r2, #24
+    ldr r7, =0x21000004
     svc #0
-    cmp r0, #0
-    blt .Lclose_failed
+    ldr r1, =0x71001000
+    cmp r0, r1
+    bne .Lexec_race_failed
+    ldr r1, =0x71001000
+    ldr r2, =0x5a5aa5a5
+    str r2, [r1]
 
     /* proc_fd comes from the real kernel Proc authority descriptor. */
     ldr r0, =exec_auxv_proc_fd_value
@@ -1182,8 +1194,11 @@ armv7_smoke_parent_entry:
 .Lexec_request_failed:
     DEBUG_WRITE exec_request_error_message, exec_request_error_message_end
     b .Lhalt
-.Lexec_stack_rollback_failed:
+ .Lexec_stack_rollback_failed:
     DEBUG_WRITE exec_stack_rollback_error_message, exec_stack_rollback_error_message_end
+    b .Lhalt
+.Lexec_race_failed:
+    DEBUG_WRITE exec_stack_race_failed_message, exec_stack_race_failed_message_end
     b .Lhalt
 .Lexec_handle_busy_failed:
     DEBUG_WRITE exec_handle_busy_error_message, exec_handle_busy_error_message_end
@@ -1362,6 +1377,21 @@ test_mark_exec_handle_in_progress_path_end:
 test_release_exec_handle_in_progress_path:
     .ascii "test-release-exec-handle-in-progress"
 test_release_exec_handle_in_progress_path_end:
+test_arm_exec_publish_pause_path:
+    .ascii "test-arm-exec-publish-pause"
+test_arm_exec_publish_pause_path_end:
+test_wait_exec_publish_pause_path:
+    .ascii "test-wait-exec-publish-pause"
+test_wait_exec_publish_pause_path_end:
+test_release_exec_publish_pause_path:
+    .ascii "test-release-exec-publish-pause"
+test_release_exec_publish_pause_path_end:
+test_read_exec_rollback_stats_path:
+    .ascii "test-read-exec-rollback-stats"
+test_read_exec_rollback_stats_path_end:
+test_retain_addrspace_path:
+    .ascii "test-retain"
+test_retain_addrspace_path_end:
 
 .align 2
 force_kill_command:
@@ -1390,6 +1420,14 @@ worker_counter:
     .word 0
 worker_cycle_count:
     .word 0
+proc_root_fd:
+    .word 0
+exec_race_worker_done:
+    .word 0
+exec_race_worker_heartbeat:
+    .word 0
+exec_rollback_stats:
+    .space 48
 
 .align 2
 crt0_initial_sp:
@@ -1411,6 +1449,84 @@ worker_entry:
     b .Lworker_loop
 
     /* Keep worker_entry's literal references within ARM's PC-relative range. */
+    .ltorg
+
+/*
+ * Second schedulable kernel Context for the exec publication/rollback race.
+ * It shares the parent's filetable and source address space.
+ */
+.align 2
+exec_race_worker_entry:
+    ldr r10, =proc_root_fd
+    ldr r10, [r10]
+    TRACE_PROC_OPEN r10, test_wait_exec_publish_pause_path, test_wait_exec_publish_pause_path_end, #18
+    cmp r0, #0
+    blt .Lexec_race_worker_failed
+    mov r0, #18
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lexec_race_worker_failed
+
+    /* Retain the exact inactive destination AddrSpace Arc, not a new empty AS. */
+    mov r0, #11
+    ldr r1, =test_retain_addrspace_path
+    mov r2, #11
+    mov r3, #13
+    ldr r7, =0x201003dc         /* SYS_DUP_INTO */
+    svc #0
+    cmp r0, #0
+    blt .Lexec_race_worker_failed
+
+    mov r0, #13
+    ldr r1, =exec_race_stack_unmap
+    mov r2, #12
+    ldr r7, =0x21000004
+    svc #0
+    cmp r0, #12
+    bne .Lexec_race_worker_failed
+
+    mov r0, #13
+    ldr r1, =exec_race_target_transfer
+    mov r2, #24
+    ldr r7, =0x21000004
+    svc #0
+    ldr r1, =0x7ffe0000
+    cmp r0, r1
+    bne .Lexec_race_worker_failed
+
+    TRACE_PROC_OPEN r10, test_release_exec_publish_pause_path, test_release_exec_publish_pause_path_end, #18
+    cmp r0, #0
+    blt .Lexec_race_worker_failed
+    mov r0, #18
+    ldr r7, =0x20000006
+    svc #0
+    cmp r0, #0
+    blt .Lexec_race_worker_failed
+
+    ldr r0, =exec_race_worker_done
+    mov r1, #1
+    str r1, [r0]
+    ldr r4, =exec_race_worker_heartbeat
+.Lexec_race_worker_loop:
+    ldr r5, [r4]
+    add r5, r5, #1
+    str r5, [r4]
+    ldr r7, =158
+    svc #0
+    b .Lexec_race_worker_loop
+
+.Lexec_race_worker_failed:
+    /* Never leave the writer parked at the rendezvous after setup failure. */
+    TRACE_PROC_OPEN r10, test_release_exec_publish_pause_path, test_release_exec_publish_pause_path_end, #18
+    mov r0, #18
+    ldr r7, =0x20000006
+    svc #0
+    ldr r0, =exec_race_worker_done
+    mov r1, #2
+    str r1, [r0]
+    b .Lhalt
+
     .ltorg
 
 entry_message:
@@ -1674,6 +1790,15 @@ exec_stack_publish_failure_message_end:
 exec_stack_publish_rollback_message:
     .ascii "ARMV7: EXEC STACK PUBLISH ROLLBACK VERIFIED\r\n"
 exec_stack_publish_rollback_message_end:
+exec_stack_replacement_preserved_message:
+    .ascii "ARMV7: EXEC STACK REPLACEMENT PRESERVED AFTER ROLLBACK\r\n"
+exec_stack_replacement_preserved_message_end:
+exec_stack_ownership_accounting_message:
+    .ascii "ARMV7: EXEC STACK GRANTS FRAMES ARC COUNTS PASSED\r\n"
+exec_stack_ownership_accounting_message_end:
+exec_stack_race_worker_reaped_message:
+    .ascii "ARMV7: EXEC STACK RACE WORKER REAPED\r\n"
+exec_stack_race_worker_reaped_message_end:
 exec_handle_busy_message:
     .ascii "ARMV7: EXEC HANDLE BUSY WRITE REJECTED\r\n"
 exec_handle_busy_message_end:
@@ -1686,6 +1811,9 @@ exec_handle_busy_error_message_end:
 exec_stack_rollback_error_message:
     .ascii "ARMV7: EXEC STACK PARTIAL MAPPING ROLLBACK FAILED\r\n"
 exec_stack_rollback_error_message_end:
+exec_stack_race_failed_message:
+    .ascii "ARMV7: EXEC STACK REPLACEMENT ROLLBACK REGRESSION FAILED\r\n"
+exec_stack_race_failed_message_end:
 
 .align 2
 exec_source_scratch_mmap:
@@ -1730,6 +1858,37 @@ exec_stack_prefix_probe_munmap:
 exec_stack_conflict_munmap:
     .word 1                      /* ADDRSPACE_OP_MUNMAP */
     .word 0x7ffe1000
+    .word 0x1000
+
+.align 2
+exec_race_source_mmap:
+    .word 0                      /* ADDRSPACE_OP_MMAP */
+    .word 0xffffffff
+    .word 0
+    .word 0x71001000
+    .word 0x1000
+    .word 0x0006000e             /* PROT_READ|WRITE|MAP_PRIVATE|FIXED_NOREPLACE */
+exec_race_stack_unmap:
+    .word 1                      /* ADDRSPACE_OP_MUNMAP */
+    .word 0x7ffe0000
+    .word 0x10000
+exec_race_target_transfer:
+    .word 3                      /* ADDRSPACE_OP_TRANSFER */
+    .word 6                      /* A's live source address-space handle */
+    .word 0x71001000
+    .word 0x7ffe0000
+    .word 0x1000
+    .word 0x0006000e
+exec_race_replacement_probe_mmap:
+    .word 0
+    .word 0xffffffff
+    .word 0
+    .word 0x7ffe0000
+    .word 0x1000
+    .word 0x0006000e
+exec_race_replacement_cleanup_munmap:
+    .word 1
+    .word 0x7ffe0000
     .word 0x1000
 
 .align 2
