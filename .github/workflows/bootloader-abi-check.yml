@@ -251,4 +251,5 @@ jobs:
             build/armv7-kernel-qemu-trace.log
             build/armv7-kernel-qemu-negative.log
             build/armv7-kernel-qemu-negative-trace.log
+            build/armv7-userspace-diagnostics/
           if-no-files-found: warn
