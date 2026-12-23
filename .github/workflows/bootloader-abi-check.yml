@@ -115,7 +115,7 @@ jobs:
           repository: danimesq/kernel
           # Pin the paired kernel revision for reproducible ABI/QEMU evidence.
           # Pin the kernel with the feature-gated post-map/pre-publish rendezvous and rollback snapshot.
-          ref: 629cfffae5a808725280ebb40bf7741f37d6b466
+          ref: 1ad250942fdfa5b9243eada9b5f0b4b73ee5765a
           path: kernel
       - name: Check out the paired AArch32 CRT0 implementation and its workspace submodules
         uses: actions/checkout@v4
