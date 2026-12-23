@@ -1776,7 +1776,10 @@ exec_race_worker_entry:
     ldr r0, =exec_race_worker_done
     mov r1, #2
     str r1, [r0]
-    b .Lhalt
+.Lexec_race_worker_failed_loop:
+    ldr r7, =158
+    svc #0
+    b .Lexec_race_worker_failed_loop
 
     .ltorg
 
