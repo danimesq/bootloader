@@ -1170,7 +1170,7 @@ armv7_smoke_parent_entry:
     mov r0, #12
     ldr r1, =exec_rollback_stats
     mov r2, #60
-    ldr r7, =0x21000003         /* SYS_READ */
+    ldr r7, =0x22000003         /* SYS_READ: FILE | MSLICE | 3 */
     svc #0
     /* Preserve and print the actual read result before checking the ABI length. */
     mov r8, r0
