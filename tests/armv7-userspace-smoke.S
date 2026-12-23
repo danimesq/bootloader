@@ -1169,10 +1169,10 @@ armv7_smoke_parent_entry:
     blt .Lproc_open_failed
     mov r0, #12
     ldr r1, =exec_rollback_stats
-    mov r2, #48
+    mov r2, #60
     ldr r7, =0x21000003         /* SYS_READ */
     svc #0
-    cmp r0, #48
+    cmp r0, #60
     bne .Lexec_race_failed
 
     ldr r4, =exec_rollback_stats
@@ -1180,17 +1180,27 @@ armv7_smoke_parent_entry:
     ldr r2, =0x45585354         /* kernel snapshot signature */
     cmp r1, r2
     bne .Lexec_race_failed
-    ldr r1, [r4, #4]            /* free_before */
-    ldr r2, [r4, #12]           /* free_after */
+    /*
+     * B unmapped only page 0, then installed the replacement. Rollback must
+     * release exactly the remaining 15 exec-owned data frames while leaving
+     * the replacement frame and its still-populated leaf page table allocated.
+     */
+    ldr r1, [r4, #48]           /* free frames immediately before rollback */
+    add r1, r1, #15
+    ldr r2, [r4, #12]           /* free frames after rollback */
     cmp r1, r2
     bne .Lexec_race_failed
-    ldr r1, [r4, #8]            /* used_before */
-    ldr r2, [r4, #16]           /* used_after */
+    ldr r1, [r4, #52]           /* used frames immediately before rollback */
+    sub r1, r1, #15
+    ldr r2, [r4, #16]           /* used frames after rollback */
     cmp r1, r2
+    bne .Lexec_race_failed
+    ldr r1, [r4, #56]           /* 15 original grants plus replacement */
+    cmp r1, #16
     bne .Lexec_race_failed
     ldr r1, [r4, #20]           /* same destination AddrSpace Arc references */
-    cmp r1, #2
-    blo .Lexec_race_failed
+    cmp r1, #3
+    bne .Lexec_race_failed
     ldr r1, [r4, #24]           /* grant_present */
     cmp r1, #1
     bne .Lexec_race_failed
@@ -1678,7 +1688,7 @@ exec_race_worker_done:
 exec_race_worker_heartbeat:
     .word 0
 exec_rollback_stats:
-    .space 48
+    .space 60
 
 .align 2
 crt0_initial_sp:
@@ -2125,7 +2135,7 @@ exec_race_source_mmap:
 exec_race_stack_unmap:
     .word 1                      /* ADDRSPACE_OP_MUNMAP */
     .word 0x7ffe0000
-    .word 0x10000
+    .word 0x1000
 exec_race_target_transfer:
     .word 3                      /* ADDRSPACE_OP_TRANSFER */
     .word 6                      /* A's live source address-space handle */
