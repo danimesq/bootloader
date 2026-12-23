@@ -1341,20 +1341,36 @@ armv7_smoke_parent_entry:
      * Fail publication after all stack pages have been mapped. The kernel
      * must unmap the complete stack and restore the exec handle for retry.
      */
+    DEBUG_WRITE exec_publish_retry_open_begin_message, exec_publish_retry_open_begin_message_end
     TRACE_PROC_OPEN r10, test_fail_exec_publish_path, test_fail_exec_publish_path_end, #12
     cmp r0, #0
     blt .Lproc_open_failed
+    DEBUG_WRITE exec_publish_retry_open_done_message, exec_publish_retry_open_done_message_end
     mov r0, #12
     ldr r7, =0x20000006
     svc #0
+    mov r8, r0
+    DEBUG_WRITE exec_publish_retry_close_result_prefix, exec_publish_retry_close_result_prefix_end
+    mov r0, r8
+    bl .Ltrace_hex32
+    DEBUG_WRITE proc_open_trace_newline, proc_open_trace_newline_end
+    mov r0, r8
     cmp r0, #0
     blt .Lclose_failed
+    DEBUG_WRITE exec_publish_retry_close_done_message, exec_publish_retry_close_done_message_end
 
+    DEBUG_WRITE exec_publish_retry_write_begin_message, exec_publish_retry_write_begin_message_end
     mov r0, #8
     ldr r1, =exec_stack_request
     ldr r2, =EXEC_STACK_REQUEST_SIZE
     ldr r7, =0x21000004
     svc #0
+    mov r8, r0
+    DEBUG_WRITE exec_publish_retry_write_result_prefix, exec_publish_retry_write_result_prefix_end
+    mov r0, r8
+    bl .Ltrace_hex32
+    DEBUG_WRITE proc_open_trace_newline, proc_open_trace_newline_end
+    mov r0, r8
     cmn r0, #12                 /* injected publication failure */
     bne .Lexec_stack_rollback_failed
     DEBUG_WRITE exec_stack_publish_failure_message, exec_stack_publish_failure_message_end
@@ -2148,6 +2164,24 @@ exec_publish_failpoint_open_begin_message_end:
 exec_publish_failpoint_open_done_message:
     .ascii "ARMV7: EXEC PUBLISH FAILPOINT OPEN PASSED\r\n"
 exec_publish_failpoint_open_done_message_end:
+exec_publish_retry_open_begin_message:
+    .ascii "ARMV7: EXEC PUBLISH RETRY OPEN BEGIN\r\n"
+exec_publish_retry_open_begin_message_end:
+exec_publish_retry_open_done_message:
+    .ascii "ARMV7: EXEC PUBLISH RETRY OPEN PASSED\r\n"
+exec_publish_retry_open_done_message_end:
+exec_publish_retry_close_result_prefix:
+    .ascii "ARMV7: EXEC PUBLISH RETRY CLOSE RETURNED="
+exec_publish_retry_close_result_prefix_end:
+exec_publish_retry_close_done_message:
+    .ascii "ARMV7: EXEC PUBLISH RETRY CLOSE PASSED\r\n"
+exec_publish_retry_close_done_message_end:
+exec_publish_retry_write_begin_message:
+    .ascii "ARMV7: EXEC PUBLISH RETRY WRITE BEGIN\r\n"
+exec_publish_retry_write_begin_message_end:
+exec_publish_retry_write_result_prefix:
+    .ascii "ARMV7: EXEC PUBLISH RETRY WRITE RETURNED="
+exec_publish_retry_write_result_prefix_end:
 exec_handle_busy_message:
     .ascii "ARMV7: EXEC HANDLE BUSY WRITE REJECTED\r\n"
 exec_handle_busy_message_end:
