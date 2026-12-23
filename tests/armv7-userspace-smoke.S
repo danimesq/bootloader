@@ -1170,7 +1170,9 @@ armv7_smoke_parent_entry:
     mov r0, #12
     ldr r1, =exec_rollback_stats
     mov r2, #60
-    ldr r7, =0x22000003         /* SYS_READ: FILE | MSLICE | 3 */
+    mov r3, #0                  /* SYS_READ2 explicit offset: start of snapshot */
+    mvn r4, #0                  /* use the descriptor's stored read flags */
+    ldr r7, =0x22000023         /* SYS_READ2: FILE | MSLICE | 35 */
     svc #0
     /* Preserve and print the actual read result before checking the ABI length. */
     mov r8, r0
