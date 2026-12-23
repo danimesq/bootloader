@@ -1174,12 +1174,14 @@ armv7_smoke_parent_entry:
     svc #0
     cmp r0, #60
     bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_read_message, exec_stack_stats_read_message_end
 
     ldr r4, =exec_rollback_stats
     ldr r1, [r4, #0]
     ldr r2, =0x45585354         /* kernel snapshot signature */
     cmp r1, r2
     bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_magic_message, exec_stack_stats_magic_message_end
     /*
      * B unmapped only page 0, then installed the replacement. Rollback must
      * release exactly the remaining 15 exec-owned data frames while leaving
@@ -1190,37 +1192,47 @@ armv7_smoke_parent_entry:
     ldr r2, [r4, #12]           /* free frames after rollback */
     cmp r1, r2
     bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_free_message, exec_stack_stats_free_message_end
     ldr r1, [r4, #52]           /* used frames immediately before rollback */
     sub r1, r1, #15
     ldr r2, [r4, #16]           /* used frames after rollback */
     cmp r1, r2
     bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_used_message, exec_stack_stats_used_message_end
     ldr r1, [r4, #56]           /* 15 original grants plus replacement */
     cmp r1, #16
     bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_pre_overlap_message, exec_stack_stats_pre_overlap_message_end
     ldr r1, [r4, #20]           /* same destination AddrSpace Arc references */
     cmp r1, #3
     bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_arc_message, exec_stack_stats_arc_message_end
     ldr r1, [r4, #24]           /* grant_present */
     cmp r1, #1
     bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_grant_message, exec_stack_stats_grant_message_end
     ldr r1, [r4, #28]           /* grant_base */
     ldr r2, =0x7ffe0000
     cmp r1, r2
     bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_base_message, exec_stack_stats_base_message_end
     ldr r1, [r4, #32]           /* replacement grant is not a contiguous stack grant */
     cmp r1, #0
     bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_provider_message, exec_stack_stats_provider_message_end
     ldr r1, [r4, #36]           /* replacement physical frame differs from stack frame */
     cmp r1, #0
     bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_frame_message, exec_stack_stats_frame_message_end
     ldr r1, [r4, #40]           /* one grant overlaps the stack span */
     cmp r1, #1
     bne .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_overlap_message, exec_stack_stats_overlap_message_end
     ldr r1, [r4, #44]           /* replacement physical frame remains mapped */
     mvn r2, #0
     cmp r1, r2
     beq .Lexec_race_failed
+    DEBUG_WRITE exec_stack_stats_live_frame_message, exec_stack_stats_live_frame_message_end
     DEBUG_WRITE exec_stack_replacement_preserved_message, exec_stack_replacement_preserved_message_end
     DEBUG_WRITE exec_stack_ownership_accounting_message, exec_stack_ownership_accounting_message_end
 
@@ -2057,6 +2069,42 @@ exec_stack_publish_rollback_message_end:
 exec_stack_replacement_preserved_message:
     .ascii "ARMV7: EXEC STACK REPLACEMENT PRESERVED AFTER ROLLBACK\r\n"
 exec_stack_replacement_preserved_message_end:
+exec_stack_stats_read_message:
+    .ascii "ARMV7: EXEC STACK SNAPSHOT READ PASSED\r\n"
+exec_stack_stats_read_message_end:
+exec_stack_stats_magic_message:
+    .ascii "ARMV7: EXEC STACK SNAPSHOT SIGNATURE PASSED\r\n"
+exec_stack_stats_magic_message_end:
+exec_stack_stats_free_message:
+    .ascii "ARMV7: EXEC STACK SELECTIVE FREE-FRAME DELTA PASSED\r\n"
+exec_stack_stats_free_message_end:
+exec_stack_stats_used_message:
+    .ascii "ARMV7: EXEC STACK SELECTIVE USED-FRAME DELTA PASSED\r\n"
+exec_stack_stats_used_message_end:
+exec_stack_stats_pre_overlap_message:
+    .ascii "ARMV7: EXEC STACK PRE-ROLLBACK GRANT COUNT PASSED\r\n"
+exec_stack_stats_pre_overlap_message_end:
+exec_stack_stats_arc_message:
+    .ascii "ARMV7: EXEC STACK DESTINATION ARC COUNT PASSED\r\n"
+exec_stack_stats_arc_message_end:
+exec_stack_stats_grant_message:
+    .ascii "ARMV7: EXEC STACK REPLACEMENT GRANT PRESENT\r\n"
+exec_stack_stats_grant_message_end:
+exec_stack_stats_base_message:
+    .ascii "ARMV7: EXEC STACK REPLACEMENT GRANT BASE PASSED\r\n"
+exec_stack_stats_base_message_end:
+exec_stack_stats_provider_message:
+    .ascii "ARMV7: EXEC STACK REPLACEMENT PROVIDER PASSED\r\n"
+exec_stack_stats_provider_message_end:
+exec_stack_stats_frame_message:
+    .ascii "ARMV7: EXEC STACK REPLACEMENT FRAME IDENTITY PASSED\r\n"
+exec_stack_stats_frame_message_end:
+exec_stack_stats_overlap_message:
+    .ascii "ARMV7: EXEC STACK POST-ROLLBACK GRANT COUNT PASSED\r\n"
+exec_stack_stats_overlap_message_end:
+exec_stack_stats_live_frame_message:
+    .ascii "ARMV7: EXEC STACK REPLACEMENT FRAME STILL MAPPED\r\n"
+exec_stack_stats_live_frame_message_end:
 exec_stack_ownership_accounting_message:
     .ascii "ARMV7: EXEC STACK GRANTS FRAMES ARC COUNTS PASSED\r\n"
 exec_stack_ownership_accounting_message_end:
