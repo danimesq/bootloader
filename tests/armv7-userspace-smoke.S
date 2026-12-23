@@ -774,11 +774,14 @@ armv7_smoke_parent_entry:
     blt .Lexec_open_via_dup_failed
     DEBUG_WRITE exec_open_via_dup_message, exec_open_via_dup_message_end
 
-    /* Keep status and filetable capabilities in the active file table. */
+    /*
+     * Keep the status capability outside the worker's shared-filetable slots.
+     * The two-Context worker reuses fd 5 for current-addrspace.
+     */
     mov r0, #9
     ldr r1, =status_path
     mov r2, #6
-    mov r3, #5
+    mov r3, #19
     ldr r7, =0x201003dc
     svc #0
     cmp r0, #0
@@ -2487,8 +2490,11 @@ exec_fixture_entry:
 
     EXEC_STAGE exec_fixture_forcekill_message, exec_fixture_forcekill_message_end
 
-    /* Preserve the original final self-ForceKill lifecycle assertion. */
-    mov r0, #5
+    /*
+     * fd 19 is the status capability reserved outside the worker's shared
+     * descriptor slots. A successful self-ForceKill never returns.
+     */
+    mov r0, #19
     adr r1, exec_fixture_forcekill_command
     mov r2, #4
     ldr r7, =0x21000004
