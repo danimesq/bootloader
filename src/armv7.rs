@@ -705,7 +705,10 @@ mod tests {
         assert_eq!(count, 1);
         let peripheral = mappings[0];
         assert_eq!(peripheral.physical_base, H3_PERIPHERAL_MMIO_BASE);
-        assert_eq!(peripheral.virtual_base, H3_PERIPHERAL_MMIO_BASE + PHYS_OFFSET);
+        assert_eq!(
+            peripheral.virtual_base,
+            H3_PERIPHERAL_MMIO_BASE + PHYS_OFFSET
+        );
         assert_eq!(
             peripheral.size,
             H3_PERIPHERAL_MMIO_END - H3_PERIPHERAL_MMIO_BASE
