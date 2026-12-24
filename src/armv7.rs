@@ -29,6 +29,10 @@ const DIRECT_MAP_LIMIT: u64 = 0x8000_0000;
 // Kernel linker layout: VA 0xE000_0000 begins the heap, so the
 // PHYS_OFFSET=0x8000_0000 direct map can cover only 512 MiB from H3 PA 0x4000_0000.
 const H3_DIRECT_MAP_PHYSICAL_END: u64 = 0x6000_0000;
+// H3 low-speed peripheral aperture: CCU, PIO, UART, GICv2 and RTC-domain
+// interrupt controllers all live in this physical MMIO window.
+const H3_PERIPHERAL_MMIO_BASE: u64 = 0x01C0_0000;
+const H3_PERIPHERAL_MMIO_END: u64 = 0x01F0_4000;
 const VIRTUAL_ADDRESS_LIMIT: u64 = 1u64 << 32;
 // The active platform backend supplies its UART MMIO range.
 // Budget enough L3 tables for the H3 512 MiB kernel direct map, plus the
@@ -498,11 +502,22 @@ unsafe fn paging_create_inner(
         )?;
     }
 
-    if !crate::os::armv7::is_h3_platform() {
+    if crate::os::armv7::is_h3_platform() {
+        // The kernel's MMU is installed from this explicit mapping plan.
+        // Mapping only the UART is insufficient: GICv2, main PIO and the
+        // RTC-domain R_INTC/R_PIO are separate MMIO blocks and would fault
+        // before the kernel can receive an H3 external interrupt.
+        push_mmio_mapping(
+            &mut mappings,
+            &mut mapping_count,
+            H3_PERIPHERAL_MMIO_BASE,
+            H3_PERIPHERAL_MMIO_END - H3_PERIPHERAL_MMIO_BASE,
+        )?;
+    } else {
         push_virtio_aperture(&mut mappings, &mut mapping_count, description.virtio_mmio())?;
+        let uart = crate::os::armv7::uart_region();
+        push_mmio_mapping(&mut mappings, &mut mapping_count, uart.base, uart.size)?;
     }
-    let uart = crate::os::armv7::uart_region();
-    push_mmio_mapping(&mut mappings, &mut mapping_count, uart.base, uart.size)?;
 
     let table_pool_bytes = size_of::<LpaeTable>()
         .checked_mul(PAGE_TABLE_COUNT)
@@ -672,6 +687,48 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn maps_the_h3_gic_and_both_pio_domains_as_device_memory() {
+        let mut mappings = [mapping(0, 0, 0); 4];
+        let mut count = 0;
+
+        push_mmio_mapping(
+            &mut mappings,
+            &mut count,
+            H3_PERIPHERAL_MMIO_BASE,
+            H3_PERIPHERAL_MMIO_END - H3_PERIPHERAL_MMIO_BASE,
+        )
+        .unwrap();
+
+        assert_eq!(count, 1);
+        let peripheral = mappings[0];
+        assert_eq!(peripheral.physical_base, H3_PERIPHERAL_MMIO_BASE);
+        assert_eq!(peripheral.virtual_base, H3_PERIPHERAL_MMIO_BASE + PHYS_OFFSET);
+        assert_eq!(
+            peripheral.size,
+            H3_PERIPHERAL_MMIO_END - H3_PERIPHERAL_MMIO_BASE
+        );
+        assert_eq!(peripheral.attribute, MemoryAttribute::Device);
+        assert!(peripheral.writable);
+        assert!(!peripheral.executable);
+
+        // Keep the exact H3 IRQ/timer register blocks inside the installed
+        // peripheral aperture, using the addresses consumed by the kernel.
+        for address in [
+            0x01C2_0800, // main PIO
+            0x01C8_1000, // GIC distributor
+            0x01C8_2000, // GIC CPU interface
+            0x01F0_0C00, // R_INTC
+            0x01F0_2C00, // R_PIO
+        ] {
+            assert!(
+                address >= peripheral.physical_base
+                    && address + 0x1000 <= peripheral.physical_base + peripheral.size,
+                "H3 MMIO block {address:#010x} must be mapped"
+            );
+        }
     }
 
     #[test]
