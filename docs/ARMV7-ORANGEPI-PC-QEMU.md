@@ -235,6 +235,21 @@ The H3 console uses DesignWare UART0 at `0x01c28000`, with the DTB's
 pinmux, divisor and line configuration established by U-Boot instead of
 reinitializing the UART with the QEMU PL011 settings.
 
+### H3 peripheral MMIO mapping
+
+The H3 LPAE handoff maps the SoC peripheral aperture at physical
+`0x01c00000..0x01f04000` as writable, execute-never Device memory. This is
+separate from the 512 MiB RAM direct map and from the UART's firmware-preserved
+register configuration. It covers the main PIO (`0x01c20800`), GICv2
+distributor/CPU interface (`0x01c81000`/`0x01c82000`), R_INTC
+(`0x01f00c00`) and R_PIO (`0x01f02c00`).
+
+This aperture is necessary because the loader replaces the translation table
+before entering `kstart`. Mapping UART alone would leave the GIC and the
+Allwinner interrupt controllers inaccessible after the transition. The
+QEMU H3 EINT runtime gate now relies on these explicit Device mappings; the
+ordinary QEMU-virt mapping plan remains unchanged.
+
 The CI gate passed in [run 49189438262](https://github.com/danimesq/bootloader/actions/runs/49189438262). It requires the complete RedoxFS RAM load, H3 loader entry, RAM-backed filesystem attachment, final handoff and the real kernel marker `ARMV7: KMAIN ENTERED`. The RAM image is reserved from both the bootloader heap and the final kernel `KernelArgs.areas` map. This is verified QEMU kernel-entry evidence, not a native SD-backed rootfs or physical-board result.
 
 
