@@ -79,7 +79,7 @@ jobs:
             bc bison build-essential binutils-arm-none-eabi \
             device-tree-compiler dosfstools flex gcc-arm-linux-gnueabihf \
             libfuse3-dev libgnutls28-dev libssl-dev pkg-config \
-            python3-dev python3-pyelftools qemu-system-arm qemu-utils \
+            python3-dev python3-pyelftools python3-setuptools qemu-system-arm qemu-utils \
             swig util-linux
 
       - name: Install the pinned Rust source component
