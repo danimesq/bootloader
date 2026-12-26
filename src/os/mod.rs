@@ -55,24 +55,8 @@ pub enum OsKey {
     Other,
 }
 
-// Keep synced with BootloaderMemoryKind in kernel
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u64)]
-pub enum OsMemoryKind {
-    Null = 0,
-    Free = 1,
-    Reclaim = 2,
-    Reserved = 3,
-}
-
-// Keep synced with BootloaderMemoryEntry in kernel
-#[derive(Clone, Copy, Debug)]
-#[repr(C, packed(8))]
-pub struct OsMemoryEntry {
-    pub base: u64,
-    pub size: u64,
-    pub kind: OsMemoryKind,
-}
+// Shared ABI definitions are also consumed by the standalone AArch32 smoke binary.
+pub use crate::memory_abi::{OsMemoryEntry, OsMemoryKind};
 
 #[derive(Clone, Copy, Debug)]
 pub struct OsVideoMode {
@@ -116,3 +100,10 @@ pub trait Os {
     fn set_text_position(&self, x: usize, y: usize);
     fn set_text_highlight(&self, highlight: bool);
 }
+
+#[cfg(target_arch = "arm")]
+pub use self::armv7::*;
+
+#[cfg(target_arch = "arm")]
+#[macro_use]
+pub(crate) mod armv7;

@@ -1,0 +1,154 @@
+name: Orange Pi One minimal SD image recipe
+
+on:
+  pull_request:
+    branches: [armv7-kernel-handoff-abi]
+    paths:
+      - ".github/workflows/orangepi-one-sd-image.yml"
+      - "scripts/build-orangepi-one-sd-image.sh"
+      - "docs/ARMV7-ORANGEPI-ONE-SD-IMAGE.md"
+
+permissions:
+  contents: read
+
+jobs:
+  image-recipe:
+    name: Build Orange Pi One SPL and validate the SD image packer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Check out the bootloader PR head
+        uses: actions/checkout@v4
+        with:
+          # The workflow definition lives on the base branch, but the image
+          # packer under test is introduced by the pull request head.
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Validate packer shell syntax
+        run: |
+          set -euo pipefail
+          bash -n scripts/build-orangepi-one-sd-image.sh
+
+      - name: Install U-Boot and image packaging dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            bc bison build-essential device-tree-compiler dosfstools fdisk \
+            flex gcc-arm-linux-gnueabihf libgnutls28-dev libssl-dev make pkg-config \
+            python3 util-linux
+
+      - name: Check out the pinned U-Boot source
+        uses: actions/checkout@v4
+        with:
+          repository: u-boot/u-boot
+          ref: 5508406582f6f7120dce0c4b3059819a41788db2
+          path: u-boot
+
+      - name: Build Orange Pi One U-Boot SPL with the H3 ELF handoff
+        working-directory: u-boot
+        env:
+          CROSS_COMPILE: arm-linux-gnueabihf-
+        run: |
+          set -euo pipefail
+          make orangepi_one_defconfig
+
+          ./scripts/config --enable USE_BOOTCOMMAND
+          ./scripts/config --enable CMD_MMC
+          ./scripts/config --enable CMD_FAT
+          ./scripts/config --enable CMD_ELF
+          ./scripts/config --enable CMD_ELF_FDT_SETUP
+          ./scripts/config --enable CMD_FDT
+          ./scripts/config --enable CMD_CACHE
+          ./scripts/config --enable SYS_ARM_MMU
+          ./scripts/config --disable SYS_DCACHE_OFF
+          ./scripts/config --set-val BOOTDELAY 0
+          ./scripts/config --set-str BOOTCOMMAND \
+            'mmc dev 0; if fatload mmc 0:1 0x42000000 redox/loader.elf; then if mmc read 0x44000000 0x22000 0x40000; then setenv redox_fdt_addr 0x41000000; if fdt move ${fdtcontroladdr} ${redox_fdt_addr} 0x000F0000; then setenv autostart yes; fdt addr ${redox_fdt_addr}; dcache; icache; icache off; dcache off; dcache; icache; bootelf -p -d ${redox_fdt_addr} 0x42000000 0x44000000 0x08000000 ${redox_fdt_addr}; fi; fi; fi'
+          make olddefconfig
+
+          grep -q '^CONFIG_USE_BOOTCOMMAND=y$' .config
+          grep -q '^CONFIG_CMD_MMC=y$' .config
+          grep -q '^CONFIG_CMD_FAT=y$' .config
+          grep -q '^CONFIG_CMD_ELF=y$' .config
+          grep -q '^CONFIG_CMD_ELF_FDT_SETUP=y$' .config
+          grep -q '^CONFIG_CMD_FDT=y$' .config
+          grep -q '^CONFIG_CMD_CACHE=y$' .config
+          grep -q '^CONFIG_SYS_ARM_MMU=y$' .config
+          grep -q '^# CONFIG_SYS_DCACHE_OFF is not set$' .config
+
+          make -j"$(nproc)"
+          test -s u-boot-sunxi-with-spl.bin
+          mkdir -p ../build/orangepi-one
+          cp u-boot-sunxi-with-spl.bin ../build/orangepi-one/
+
+      - name: Exercise the SD image packer with a CLI rootfs fixture
+        run: |
+          set -euo pipefail
+          ROOT="$GITHUB_WORKSPACE/build/orangepi-one-fixture"
+          mkdir -p "$ROOT/rootfs/usr/bin" "$ROOT/rootfs/etc"
+          for bin in ion kibi ls login; do
+            printf '#!/bin/sh\nexit 0\n' > "$ROOT/rootfs/usr/bin/$bin"
+            chmod 0755 "$ROOT/rootfs/usr/bin/$bin"
+          done
+          printf '%s\n' orangepi-one > "$ROOT/rootfs/etc/hostname"
+
+          printf '%s\n' 'kernel fixture' > "$ROOT/kernel.elf"
+          printf '%s\n' 'initfs fixture' > "$ROOT/initfs.img"
+          printf '%s\n' 'loader fixture' > "$ROOT/loader.elf"
+          chmod 0644 "$ROOT/kernel.elf" "$ROOT/initfs.img" "$ROOT/loader.elf"
+
+          cat > "$ROOT/redoxfs-ar" <<'ARCHIVER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          image=$1
+          tree=$2
+          mkdir -p "$GITHUB_WORKSPACE/redoxfs-tree-capture"
+          cp -a "$tree/." "$GITHUB_WORKSPACE/redoxfs-tree-capture/"
+          truncate -s 128M "$image"
+          printf 'REDOXFS-TEST-FIXTURE' | dd of="$image" conv=notrunc status=none
+          ARCHIVER
+          chmod 0755 "$ROOT/redoxfs-ar"
+
+          bash scripts/build-orangepi-one-sd-image.sh \
+            "$ROOT/kernel.elf" \
+            "$ROOT/initfs.img" \
+            "$ROOT/rootfs" \
+            "$ROOT/redoxfs-ar" \
+            build/orangepi-one/u-boot-sunxi-with-spl.bin \
+            "$ROOT/loader.elf" \
+            "$ROOT/orangepi-one-redox-sd.img"
+
+          # Confirm that the full CLI tree, not just boot artifacts, reached
+          # the RedoxFS archiver input.
+          for bin in ion kibi ls login; do
+            test -x "redoxfs-tree-capture/usr/bin/$bin"
+          done
+          test ! -e redoxfs-tree-capture/usr/bin/orbital
+          test -s redoxfs-tree-capture/usr/lib/boot/kernel
+          test -s redoxfs-tree-capture/usr/lib/boot/initfs
+
+          image="$ROOT/orangepi-one-redox-sd.img"
+          sfdisk --json "$image" > "$ROOT/partition-table.json"
+          python3 - "$ROOT/partition-table.json" <<'PY'
+          import json
+          import sys
+
+          table = json.load(open(sys.argv[1], encoding="utf-8"))["partitiontable"]
+          partitions = table["partitions"]
+          assert len(partitions) == 2, partitions
+          assert partitions[0]["start"] == 8192, partitions[0]
+          assert partitions[0]["size"] == 131072, partitions[0]
+          assert partitions[1]["start"] == 139264, partitions[1]
+          assert partitions[1]["size"] == 262144, partitions[1]
+          print("ORANGEPI_ONE_PARTITION_LAYOUT_PASS")
+          PY
+
+          # Verify the SPL is written at the Allwinner BootROM offset and the
+          # raw RedoxFS partition starts at the declared LBA.
+          SPL_SIZE="$(stat -c '%s' build/orangepi-one/u-boot-sunxi-with-spl.bin)"
+          dd if="$image" of="$ROOT/spl-readback.bin" bs=1 skip=8192 count="$SPL_SIZE" status=none
+          cmp build/orangepi-one/u-boot-sunxi-with-spl.bin "$ROOT/spl-readback.bin"
+          dd if="$image" bs=512 skip=139264 count=1 status=none | \
+            grep -aFq 'REDOXFS-TEST-FIXTURE'
+          echo "ORANGEPI_ONE_SPL_AND_ROOT_PARTITION_PASS"
