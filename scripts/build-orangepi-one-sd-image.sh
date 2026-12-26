@@ -17,22 +17,43 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage: $0 KERNEL_ELF INITFS_IMAGE REDOXFS_AR U_BOOT_SUNXI_WITH_SPL H3_LOADER_ELF OUTPUT_IMAGE" >&2
+    echo "Usage: $0 KERNEL_ELF INITFS_IMAGE ROOTFS_DIR REDOXFS_AR U_BOOT_SUNXI_WITH_SPL H3_LOADER_ELF OUTPUT_IMAGE" >&2
     exit 2
 }
 
-[[ $# -eq 6 ]] || usage
+[[ $# -eq 7 ]] || usage
 
 KERNEL_ELF=$1
 INITFS_IMAGE=$2
-REDOXFS_AR=$3
-UBOOT_SPL=$4
-H3_LOADER_ELF=$5
-OUTPUT_IMAGE=$6
+ROOTFS_DIR=$3
+REDOXFS_AR=$4
+UBOOT_SPL=$5
+H3_LOADER_ELF=$6
+OUTPUT_IMAGE=$7
 
 for path in "$KERNEL_ELF" "$INITFS_IMAGE" "$UBOOT_SPL" "$H3_LOADER_ELF"; do
     [[ -s "$path" ]] || {
         echo "ERROR: required input is missing or empty: $path" >&2
+        exit 1
+    }
+done
+
+[[ -d "$ROOTFS_DIR" ]] || {
+    echo "ERROR: root filesystem tree does not exist: $ROOTFS_DIR" >&2
+    exit 1
+}
+
+# The Orange Pi One image must contain a usable CLI login environment and
+# must not accidentally include a desktop-only package graph.
+for path in usr/bin/ion usr/bin/kibi usr/bin/ls usr/bin/login; do
+    [[ -x "$ROOTFS_DIR/$path" ]] || {
+        echo "ERROR: CLI rootfs is missing required executable: $ROOTFS_DIR/$path" >&2
+        exit 1
+    }
+done
+for path in usr/bin/orbital usr/bin/orblogin usr/bin/launcher usr/lib/init.d/20_orbital; do
+    [[ ! -e "$ROOTFS_DIR/$path" ]] || {
+        echo "ERROR: desktop component found in CLI rootfs: $ROOTFS_DIR/$path" >&2
         exit 1
     }
 done
@@ -81,11 +102,15 @@ trap cleanup EXIT
 
 ROOT_TREE="$WORK_DIR/root"
 ROOTFS_IMAGE="$WORK_DIR/redoxfs-root.img"
+mkdir -p "$ROOT_TREE"
+
+# Preserve the complete userspace produced by the board-specific Minimal
+# profile. This is the actual CLI rootfs, not just a kernel/InitFS container.
+cp -a "$ROOTFS_DIR/." "$ROOT_TREE/"
 mkdir -p "$ROOT_TREE/usr/lib/boot" "$ROOT_TREE/etc"
 
-# Put the same boot artifacts in the persistent RedoxFS root and the FAT32
-# staging partition. Later, a native H3 MMC driver can expose partition 2 to
-# the RedoxFS block adapter without requiring FAT in the kernel.
+# Keep the exact kernel and InitFS supplied to the board image in RedoxFS.
+# The H3 loader stages this RedoxFS partition in RAM and reads these artifacts.
 install -m 0644 "$KERNEL_ELF" "$ROOT_TREE/usr/lib/boot/kernel"
 install -m 0644 "$INITFS_IMAGE" "$ROOT_TREE/usr/lib/boot/initfs"
 printf '%s\n' "orangepi-one" > "$ROOT_TREE/etc/hostname"
