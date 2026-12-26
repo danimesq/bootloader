@@ -32,6 +32,52 @@ Build the H3 loader from this repository:
 make TARGET=armv7a-none-eabi production-loader-h3
 ```
 
+## Build the board-specific U-Boot SPL
+
+The image requires a U-Boot binary whose embedded default boot command matches
+the H3 production loader's register/FDT handoff. The existing QEMU H3 workflow
+uses the same command shape. For the Orange Pi One, start from the board's own
+`orangepi_one_defconfig`, not `orangepi_pc_defconfig`.
+
+The following pins the same U-Boot source revision used by the current H3
+bring-up workflow:
+
+```sh
+git clone https://github.com/u-boot/u-boot.git
+cd u-boot
+git checkout 5508406582f6f7120dce0c4b3059819a41788db2
+
+make orangepi_one_defconfig
+
+./scripts/config --enable USE_BOOTCOMMAND
+./scripts/config --enable CMD_MMC
+./scripts/config --enable CMD_FAT
+./scripts/config --enable CMD_ELF
+./scripts/config --enable CMD_ELF_FDT_SETUP
+./scripts/config --enable CMD_FDT
+./scripts/config --enable CMD_CACHE
+./scripts/config --enable SYS_ARM_MMU
+./scripts/config --disable SYS_DCACHE_OFF
+./scripts/config --set-val BOOTDELAY 0
+./scripts/config --set-str BOOTCOMMAND \
+  'mmc dev 0; if fatload mmc 0:1 0x42000000 redox/loader.elf; then if mmc read 0x44000000 0x22000 0x40000; then setenv redox_fdt_addr 0x41000000; if fdt move ${fdtcontroladdr} ${redox_fdt_addr} 0x000F0000; then setenv autostart yes; fdt addr ${redox_fdt_addr}; dcache; icache; icache off; dcache off; dcache; icache; bootelf -p -d ${redox_fdt_addr} 0x42000000 0x44000000 0x08000000 ${redox_fdt_addr}; fi; fi; fi'
+make olddefconfig
+make -j"$(nproc)" CROSS_COMPILE=arm-linux-gnueabihf-
+```
+
+Install the resulting `u-boot-sunxi-with-spl.bin` as the fourth image-packer
+input. The boot command reads the 128 MiB raw RedoxFS partition from LBA
+139264 (`0x22000`) to RAM at `0x44000000`, copies the U-Boot control FDT to
+writable RAM at `0x41000000`, and invokes the H3 production loader with the
+RAM-disk base, size and runtime-FDT address. This is the same handoff sequence
+validated in QEMU for the Orange Pi PC H3 path; it is not a claim of physical
+Orange Pi One success.
+
+The host needs the ARM hard-float cross compiler, U-Boot build dependencies,
+`make`, device-tree tools and the other packages required by U-Boot. On
+Debian/Ubuntu, the main cross-compiler package is
+`gcc-arm-linux-gnueabihf`.
+
 ## Create the image
 
 ```sh
