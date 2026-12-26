@@ -1,12 +1,6 @@
 name: Orange Pi One minimal SD image recipe
 
 on:
-  push:
-    branches: [armv7-kernel-handoff-abi]
-    paths:
-      - ".github/workflows/orangepi-one-sd-image.yml"
-      - "scripts/build-orangepi-one-sd-image.sh"
-      - "docs/ARMV7-ORANGEPI-ONE-SD-IMAGE.md"
   pull_request:
     branches: [armv7-kernel-handoff-abi]
     paths:
@@ -23,8 +17,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
-      - name: Check out the bootloader repository
+      - name: Check out the bootloader PR head
         uses: actions/checkout@v4
+        with:
+          # The workflow definition lives on the base branch, but the image
+          # packer under test is introduced by the pull request head.
+          ref: ${{ github.event.pull_request.head.sha }}
 
       - name: Validate packer shell syntax
         run: |
