@@ -22,9 +22,10 @@ DTB or SPL and claim physical-board validation.
 
 1. `kernel.elf`: ARMv7 Redox kernel built with the paired kernel tree.
 2. `initfs.img`: ARMv7 InitFS built from the matching Base revision.
-3. `redoxfs-ar`: the matching RedoxFS 0.8 archive builder.
-4. `u-boot-sunxi-with-spl.bin`: SPL/U-Boot built for `orangepi_one_defconfig`.
-5. `armv7-h3-production-loader.elf`: H3-specific production loader.
+3. `ROOTFS_DIR`: the complete root filesystem tree installed from `config/armv7/orangepi-one/minimal.toml`. It must contain Ion, Kibi, Coreutils and login, and must not contain Orbital.
+4. `redoxfs-ar`: the matching RedoxFS 0.8 archive builder.
+5. `u-boot-sunxi-with-spl.bin`: SPL/U-Boot built for `orangepi_one_defconfig`.
+6. `armv7-h3-production-loader.elf`: H3-specific production loader.
 
 Build the H3 loader from this repository:
 
@@ -78,12 +79,35 @@ The host needs the ARM hard-float cross compiler, U-Boot build dependencies,
 Debian/Ubuntu, the main cross-compiler package is
 `gcc-arm-linux-gnueabihf`.
 
+## Build the board-specific Minimal rootfs
+
+From the `danimesq/redox` build-system checkout, resolve and install the
+board configuration. The build system selects
+`config/armv7/orangepi-one/minimal.toml` when both `ARCH=armv7` and
+`BOARD=orangepi-one` are set:
+
+```sh
+export PODMAN_BUILD=0 PREFIX_BINARY=0 FSTOOLS_NO_MOUNT=1 REPO_BINARY=0
+
+make -j1 ARCH=armv7 BOARD=orangepi-one CONFIG_NAME=minimal repo
+
+make -j1 ARCH=armv7 BOARD=orangepi-one CONFIG_NAME=minimal install \
+  DESTDIR="$PWD/build/orangepi-one-rootfs"
+```
+
+The resulting `build/orangepi-one-rootfs` tree is passed to the SD-image
+packer. The packer copies that full tree into RedoxFS, then installs the
+matching kernel and InitFS under `/usr/lib/boot/`. It refuses a rootfs that
+lacks `ion`, `kibi`, `ls` or `login`, and refuses a rootfs containing
+Orbital, OrbLogin, Launcher or the Orbital startup unit.
+
 ## Create the image
 
 ```sh
 bash scripts/build-orangepi-one-sd-image.sh \
   /path/to/kernel.elf \
   /path/to/initfs.img \
+  build/orangepi-one-rootfs \
   /path/to/redoxfs-ar \
   /path/to/u-boot-sunxi-with-spl.bin \
   build/armv7-h3-production-loader.elf \
@@ -99,8 +123,9 @@ The script creates a 256 MiB image with:
 | Partition 2 | 128 MiB raw RedoxFS beginning at LBA 139264 |
 
 The FAT partition contains `/redox/kernel.elf`, `/redox/initfs.img` and
-`/redox/loader.elf`. The raw RedoxFS partition is constructed from the
-provided root tree and must fit within 128 MiB.
+`/redox/loader.elf`. The raw RedoxFS partition contains the complete board
+rootfs tree, including the CLI tools, plus the matching kernel and InitFS.
+The archive must fit within 128 MiB.
 
 The script verifies the supplied files, SPL size, final image size, and MBR
 signature. It uses loop devices and mounts the FAT partition, so the host
