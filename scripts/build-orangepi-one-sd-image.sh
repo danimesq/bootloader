@@ -102,8 +102,9 @@ printf '%s\n' \
 truncate -s 128M "$ROOTFS_IMAGE"
 "$REDOXFS_AR" "$ROOTFS_IMAGE" "$ROOT_TREE"
 
-# QEMU's Orange Pi PC accepts power-of-two SD image sizes. The first 4 MiB
-# remain unpartitioned for the sunxi BootROM/SPL area and future boot metadata.
+# Keep the SD image size and partition offsets explicit for this board.
+# The first 4 MiB remain unpartitioned for the sunxi BootROM/SPL area and
+# future boot metadata; the Orange Pi One board uses the supplied One-specific SPL.
 truncate -s 256M "$OUTPUT_IMAGE"
 sfdisk "$OUTPUT_IMAGE" <<'SFDISK'
 label: dos
