@@ -35,7 +35,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
             bc bison build-essential device-tree-compiler dosfstools fdisk \
-            flex gcc-arm-linux-gnueabihf libssl-dev make pkg-config \
+            flex gcc-arm-linux-gnueabihf libgnutls28-dev libssl-dev make pkg-config \
             python3 util-linux
 
       - name: Check out the pinned U-Boot source
