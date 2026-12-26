@@ -2,7 +2,7 @@ name: Bootloader ABI, ARMv7 preflight, FDT and memory-map checks
 
 on:
   push:
-    branches: [armv7-kernel-handoff-abi]
+    branches: [armv7-kernel-handoff-abi, armv7-forcekill-lifecycle-hardening]
   pull_request:
     branches: [main, master]
     paths:
@@ -12,6 +12,8 @@ on:
       - "mk/**"
       - "linker/**"
       - "src/**"
+      - "scripts/**"
+      - "tests/**"
       - "asm/**"
       - "targets/**"
       - "docs/**"
@@ -112,7 +114,7 @@ jobs:
         with:
           repository: danimesq/kernel
           # Pin the paired kernel revision for reproducible ABI/QEMU evidence.
-          ref: ba95112917a539d415fb567b7384039a191ce9bf
+          ref: 564acc1b756702447b2fa01fedf5ed70cff76d25
           path: kernel
       - name: Install pinned Rust components
         run: rustup component add rust-src --toolchain nightly-2026-05-24
@@ -141,13 +143,26 @@ jobs:
       - name: Install QEMU and ARM bare-metal build tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes qemu-system-arm binutils-arm-none-eabi
+          sudo apt-get install --yes qemu-system-arm binutils-arm-none-eabi device-tree-compiler
       - name: Boot the production loader and require the first userspace syscall
         env:
           KERNEL_ELF: ${{ github.workspace }}/kernel/build/armv7/kernel.elf
           BOOTLOADER_ELF: ${{ github.workspace }}/build/armv7-production-loader.elf
           QEMU_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu.log
           QEMU_TRACE_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu-trace.log
+          INITFS_ARCHIVER: ${{ github.workspace }}/base/target/release/redox-initfs-ar
+        run: bash scripts/test-armv7-kernel-qemu.sh
+      - name: Generate a QEMU DTB with one GIC reg region
+        run: bash scripts/create-armv7-malformed-gic-dtb.sh "${{ runner.temp }}/armv7-malformed-gic.dtb"
+      - name: Require controlled rejection of malformed GIC DTB
+        env:
+          KERNEL_ELF: ${{ github.workspace }}/kernel/build/armv7/kernel.elf
+          BOOTLOADER_ELF: ${{ github.workspace }}/build/armv7-production-loader.elf
+          QEMU_DTB: ${{ runner.temp }}/armv7-malformed-gic.dtb
+          QEMU_TEST_MODE: negative-gic-reg
+          QEMU_TIMEOUT: 10s
+          QEMU_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu-negative.log
+          QEMU_TRACE_LOG: ${{ github.workspace }}/build/armv7-kernel-qemu-negative-trace.log
           INITFS_ARCHIVER: ${{ github.workspace }}/base/target/release/redox-initfs-ar
         run: bash scripts/test-armv7-kernel-qemu.sh
       - name: Preserve full-kernel QEMU evidence
@@ -158,4 +173,6 @@ jobs:
           path: |
             build/armv7-kernel-qemu.log
             build/armv7-kernel-qemu-trace.log
+            build/armv7-kernel-qemu-negative.log
+            build/armv7-kernel-qemu-negative-trace.log
           if-no-files-found: warn

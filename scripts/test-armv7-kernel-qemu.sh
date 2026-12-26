@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# End-to-end ARMv7 test:
-# production bootloader -> RedoxFS -> real kernel -> userspace -> ProcScheme
-# new-context -> address-space/stack setup -> worker start -> non-self ForceKill.
-# Context B shares A's address space but has its own mapped stack and register state.
+# End-to-end ARMv7 lifecycle test:
+# production bootloader -> RedoxFS -> real kernel -> userspace -> ProcScheme.
+# Three B contexts share A's address space and are reclaimed independently;
+# A then self-terminates to prove final address-space and page reclamation.
 
 : "${KERNEL_ELF:?Set KERNEL_ELF to the linked ARMv7 kernel.elf}"
 : "${BOOTLOADER_ELF:?Set BOOTLOADER_ELF to the production ARMv7 loader ELF}"
@@ -17,6 +17,17 @@ set -euo pipefail
 : "${QEMU_TIMEOUT:=60s}"
 : "${QEMU_LOG:=$PWD/build/armv7-kernel-qemu.log}"
 : "${QEMU_TRACE_LOG:=${QEMU_LOG%.log}-trace.log}"
+: "${QEMU_TEST_MODE:=positive}"
+
+qemu_dtb_args=()
+if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
+    : "${QEMU_DTB:?Set QEMU_DTB to the malformed GIC device tree}"
+    test -s "$QEMU_DTB"
+    qemu_dtb_args=(-dtb "$QEMU_DTB")
+elif [[ "$QEMU_TEST_MODE" != "positive" ]]; then
+    echo "ERROR: unsupported QEMU_TEST_MODE: $QEMU_TEST_MODE" >&2
+    exit 1
+fi
 
 for command in "$QEMU" redoxfs-ar "$INITFS_ARCHIVER" "$ARM_AS" "$ARM_LD" readelf timeout; do
     command -v "$command" >/dev/null 2>&1 || {
@@ -79,6 +90,7 @@ timeout --kill-after=5s "$QEMU_TIMEOUT" "$QEMU" \
     -drive if=none,format=raw,file="$disk",id=redoxfs \
     -device virtio-blk-device,drive=redoxfs \
     -device loader,file="$BOOTLOADER_ELF",cpu-num=0 \
+    "${qemu_dtb_args[@]}" \
     >"$QEMU_LOG" 2>&1 || status=$?
 
 cat "$QEMU_LOG"
@@ -87,11 +99,22 @@ if [[ -s "$QEMU_TRACE_LOG" ]]; then
     tail -n 160 "$QEMU_TRACE_LOG"
 fi
 
-# QEMU is expected to remain running after the kernel enters its scheduler.
-# A timeout is therefore normal; other non-zero exits indicate emulator failure.
-if [[ "$status" -ne 0 && "$status" -ne 124 ]]; then
-    echo "ERROR: QEMU exited unexpectedly with status $status" >&2
-    exit "$status"
+# The valid-DTB test runs into the scheduler. The malformed-DTB test
+# must reach a controlled rejection and remain alive until timeout; an early
+# emulator exit is not accepted as evidence of a no-panic kernel response.
+if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
+    case "$status" in
+        124|137) ;;
+        *)
+            echo "ERROR: malformed-DTB QEMU did not remain alive until timeout (status $status)" >&2
+            exit 1
+            ;;
+    esac
+else
+    if [[ "$status" -ne 0 && "$status" -ne 124 ]]; then
+        echo "ERROR: QEMU exited unexpectedly with status $status" >&2
+        exit "$status"
+    fi
 fi
 
 required_markers=(
@@ -110,15 +133,39 @@ required_markers=(
     "ARMV7: USERSPACE ENTRY SVC WRITE PASSED"
     "ARMV7: USERSPACE SVC FMAP STACK PASSED"
     "ARMV7: USERSPACE FMAP STACK ACCESS PASSED"
+    "ARMV7: USERSPACE CONTEXT CREATE AFTER INIT FAILPOINT PASSED"
+    "ARMV7: USERSPACE CONTEXT CREATE AFTER ADDRSPACE FAILPOINT PASSED"
+    "ARMV7: USERSPACE CONTEXT CREATE AFTER REGISTRY FAILPOINT PASSED"
+    "ARMV7: USERSPACE CONTEXT HANDLE PUBLISH FAILPOINT PASSED"
+    "ARMV7: USERSPACE PROC CREATE HANDLE ROLLBACK PASSED"
+    "ARMV7: USERSPACE PROC CREATE OPENAT ROLLBACK PASSED"
+    "ARMV7: USERSPACE PROC ADDRSPACE CLONE FAILURE PASSED"
+    "ARMV7: USERSPACE PROC ADDRSPACE INVALID SOURCE PASSED"
+    "ARMV7: USERSPACE PROC CONFIG FAILURE CLEANUP PASSED"
+    "ARMV7: CONTEXT SPAWN FAILPOINT CLEAN stage=1"
+    "ARMV7: CONTEXT SPAWN FAILPOINT CLEAN stage=2"
+    "ARMV7: CONTEXT SPAWN FAILPOINT CLEAN stage=3"
+    "ARMV7: PROC CREATE FAILPOINT HANDLE TABLE CLEAN stage=1"
+    "ARMV7: PROC CREATE FAILPOINT HANDLE TABLE CLEAN stage=2"
+    "ARMV7: PROC CREATE FAILPOINT HANDLE TABLE CLEAN stage=3"
+    "ARMV7: PROC CONTEXT HANDLE PUBLISH FAILPOINT CLEAN"
+    "ARMV7: PROC ADDRSPACE CONFIG FAILPOINT CLEAN"
+    "ARMV7: PROC ADDRSPACE CONFIG INVALID SOURCE REJECTED"
+    "ARMV7: UNSCHEDULED CONTEXT REMOVED"
     "ARMV7: USERSPACE PROC OPEN PASSED"
     "ARMV7: USERSPACE PROC CONTEXT B STARTED"
     "ARMV7: USERSPACE PROC CONTEXT B COUNTER ADVANCED"
     "ARMV7: USERSPACE PROC CONTEXT B FORCEKILL REQUESTED"
     "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
-    "ARMV7: USERSPACE PROC HANDLES CLOSED"
-    "ARMV7: USERSPACE CONTEXT STATUS DEAD"
-    "ARMV7: USERSPACE CONTEXT REMOVED FROM SCHEDULER REGISTRY"
-    "ARMV7: SCHEDULER SWITCHED AWAY FROM DEAD USER CONTEXT"
+    "ARMV7: USERSPACE PROC CONTEXT B HANDLES CLOSED"
+    "ARMV7: USERSPACE PROC CONTEXT A HANDLES CLOSED"
+    "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL REQUESTED"
+    "ARMV7: ADDRESS SPACE FINAL OWNER RELEASED; GRANTS CLEANED"
+    "ARMV7: ADDRESS SPACE PAGE TABLE RETURNED TO ALLOCATOR"
+    "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=2 remaining_strong_refs=0 FINAL"
+    "ARMV7: CONTEXT FIELDS RELEASED id=2"
+    "ARMV7: CONTEXT RECLAIM SNAPSHOT BEFORE id=2"
+    "ARMV7: CONTEXT RECLAIM SNAPSHOT AFTER id=2"
 )
 
 failure_markers=(
@@ -128,14 +175,42 @@ failure_markers=(
     "ARMV7: USERSPACE FMAP STACK ACCESS FAILED"
     "ARMV7: USERSPACE PROC SCHEME MISSING"
     "ARMV7: USERSPACE PROC OPEN FAILED"
+    "ARMV7: USERSPACE PROC CREATE FAILPOINT RETURNED WRONG RESULT"
+    "ARMV7: USERSPACE PROC CREATE HANDLE ROLLBACK FAILED"
+    "ARMV7: USERSPACE PROC CREATE OPENAT ROLLBACK FAILED"
+    "ARMV7: USERSPACE PROC ADDRSPACE CLONE FAILPOINT RETURNED WRONG RESULT"
+    "ARMV7: USERSPACE PROC ADDRSPACE INVALID SOURCE RETURNED WRONG RESULT"
     "ARMV7: USERSPACE PROC CONTEXT CONFIG FAILED"
     "ARMV7: USERSPACE PROC CONTEXT START FAILED"
     "ARMV7: USERSPACE PROC WORKER DID NOT ADVANCE"
     "ARMV7: USERSPACE PROC FORCEKILL FAILED"
     "ARMV7: USERSPACE PROC HANDLE CLOSE FAILED"
+    "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL RETURNED"
     "KERNEL PANIC"
     "Unhandled ARMv7 data abort"
 )
+
+if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
+    # This is a separate acceptance contract: production loader and real
+    # kernel must reach KMAIN, reject the truncated GIC reg and avoid panic.
+    required_markers=(
+        "ARMV7: PRODUCTION LOADER ENTRY"
+        "ARMV7: HANDOFF READY"
+        "ARMV7: KERNEL_ARGS PHYSICAL="
+        "ARMV7: EARLY UART READY"
+        "ARMV7: PAGE TABLE ACTIVE"
+        "ARMV7: DEVICES INIT"
+        "ARMV7: FDT IRQ CONTROLLER INIT REJECTED"
+        "ARMV7: DEVICES READY"
+        "ARMV7: KMAIN HANDOFF"
+        "ARMV7: KMAIN ENTERED"
+    )
+    failure_markers=(
+        "KERNEL PANIC"
+        "Unhandled ARMv7 data abort"
+        "GICv2 initialized:"
+    )
+fi
 
 for marker in "${required_markers[@]}"; do
     if ! grep -Fq "$marker" "$QEMU_LOG"; then
@@ -146,31 +221,219 @@ done
 
 for marker in "${failure_markers[@]}"; do
     if grep -Fq "$marker" "$QEMU_LOG"; then
-        echo "ERROR: full-kernel QEMU userspace smoke reported failure: $marker" >&2
+        echo "ERROR: full-kernel QEMU smoke reported forbidden marker: $marker" >&2
         exit 1
     fi
 done
 
-# Presence alone is insufficient: prove the lifecycle happened in causal order.
-ordered_markers=(
-    "ARMV7: USERSPACE PROC OPEN PASSED"
-    "ARMV7: USERSPACE PROC CONTEXT B STARTED"
-    "ARMV7: USERSPACE PROC CONTEXT B COUNTER ADVANCED"
-    "ARMV7: USERSPACE PROC CONTEXT B FORCEKILL REQUESTED"
-    "ARMV7: USERSPACE CONTEXT STATUS DEAD"
-    "ARMV7: USERSPACE CONTEXT REMOVED FROM SCHEDULER REGISTRY"
-    "ARMV7: SCHEDULER SWITCHED AWAY FROM DEAD USER CONTEXT"
-    "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
-    "ARMV7: USERSPACE PROC HANDLES CLOSED"
-)
-previous_line=0
-for marker in "${ordered_markers[@]}"; do
-    line="$(grep -nF "$marker" "$QEMU_LOG" | head -n 1 | cut -d: -f1)"
+if [[ "$QEMU_TEST_MODE" == "negative-gic-reg" ]]; then
+    devices_init_line="$(grep -n -m1 -F "ARMV7: DEVICES INIT" "$QEMU_LOG" | cut -d: -f1)"
+    reject_line="$(grep -n -m1 -F "ARMV7: FDT IRQ CONTROLLER INIT REJECTED" "$QEMU_LOG" | cut -d: -f1)"
+    devices_ready_line="$(grep -n -m1 -F "ARMV7: DEVICES READY" "$QEMU_LOG" | cut -d: -f1)"
+    kmain_handoff_line="$(grep -n -m1 -F "ARMV7: KMAIN HANDOFF" "$QEMU_LOG" | cut -d: -f1)"
+    kmain_line="$(grep -n -m1 -F "ARMV7: KMAIN ENTERED" "$QEMU_LOG" | cut -d: -f1)"
+    if [[ -z "$devices_init_line" || -z "$reject_line" || -z "$devices_ready_line" || -z "$kmain_handoff_line" || -z "$kmain_line" ]] \
+        || [[ "$reject_line" -le "$devices_init_line" ]] \
+        || [[ "$devices_ready_line" -le "$reject_line" ]] \
+        || [[ "$kmain_handoff_line" -le "$devices_ready_line" ]] \
+        || [[ "$kmain_line" -le "$kmain_handoff_line" ]]; then
+        echo "ERROR: the malformed GIC DTB was not rejected inside the device-init window before KMAIN handoff" >&2
+        exit 1
+    fi
+    echo "PASS: production loader handed off the malformed GIC DTB; the real kernel rejected GIC initialization, continued through device setup and entered KMAIN without panic."
+    exit 0
+fi
+
+count_at_least() {
+    local marker="$1"
+    local expected="$2"
+    local actual
+    actual="$(grep -Fc "$marker" "$QEMU_LOG" || true)"
+    if [[ "$actual" -lt "$expected" ]]; then
+        echo "ERROR: expected at least $expected occurrences of '$marker', found $actual" >&2
+        exit 1
+    fi
+}
+
+log_field() {
+    local line="$1"
+    local field="$2"
+    sed -n "s/.*$field=\\([0-9][0-9]*\\).*/\\1/p" <<<"$line"
+}
+
+assert_equal_fields() {
+    local marker="$1"
+    local left="$2"
+    local right="$3"
+    local line a b
+    line="$(grep -F "$marker" "$QEMU_LOG" | tail -n 1 || true)"
+    a="$(log_field "$line" "$left")"
+    b="$(log_field "$line" "$right")"
+    if [[ -z "$a" || -z "$b" || "$a" != "$b" ]]; then
+        echo "ERROR: invariant failed for '$marker': $left=$a, $right=$b" >&2
+        exit 1
+    fi
+}
+
+assert_true_field() {
+    local marker="$1"
+    local field="$2"
+    local line
+    line="$(grep -F "$marker" "$QEMU_LOG" | tail -n 1 || true)"
+    if [[ "$line" != *"$field=true"* ]]; then
+        echo "ERROR: expected $field=true in '$marker': $line" >&2
+        exit 1
+    fi
+}
+
+assert_reclaimed_fields() {
+    local marker="$1"
+    local line free_before free_after used_before used_after
+    line="$(grep -F "$marker" "$QEMU_LOG" | tail -n 1 || true)"
+    free_before="$(log_field "$line" free_before)"
+    free_after="$(log_field "$line" free_after)"
+    used_before="$(log_field "$line" used_before)"
+    used_after="$(log_field "$line" used_after)"
+    if [[ -z "$free_before" || -z "$free_after" || -z "$used_before" || -z "$used_after" ]]; then
+        echo "ERROR: missing allocator accounting in '$marker': $line" >&2
+        exit 1
+    fi
+    if [[ "$free_after" -le "$free_before" || "$used_after" -ge "$used_before" ]]; then
+        echo "ERROR: partial-failure cleanup did not reclaim memory for '$marker': free $free_before->$free_after, used $used_before->$used_after" >&2
+        exit 1
+    fi
+}
+
+assert_all_rows_decrement() {
+    local marker="$1"
+    local before_field="$2"
+    local after_field="$3"
+    local rows=0 line before after
+    while IFS= read -r line; do
+        before="$(log_field "$line" "$before_field")"
+        after="$(log_field "$line" "$after_field")"
+        if [[ -z "$before" || -z "$after" || "$after" -ne $((before - 1)) ]]; then
+            echo "ERROR: expected $after_field=$before_field-1 in '$marker': $line" >&2
+            exit 1
+        fi
+        rows=$((rows + 1))
+    done < <(grep -F "$marker" "$QEMU_LOG" || true)
+    if [[ "$rows" -eq 0 ]]; then
+        echo "ERROR: no rows found for decrement assertion '$marker'" >&2
+        exit 1
+    fi
+}
+
+snapshot_value() {
+    local context_id="$1"
+    local phase="$2"
+    local field="$3"
+    local line value
+    line="$(grep -F "ARMV7: CONTEXT RECLAIM SNAPSHOT $phase id=$context_id " "$QEMU_LOG" | tail -n 1 || true)"
+    value="$(sed -n "s/.*$field=\\([0-9][0-9]*\\).*/\\1/p" <<<"$line")"
+    if [[ -z "$value" ]]; then
+        echo "ERROR: missing $field in $phase allocator snapshot for context $context_id" >&2
+        exit 1
+    fi
+    printf '%s' "$value"
+}
+
+assert_reclaimed_pages() {
+    local context_id="$1"
+    local before_free after_free before_used after_used
+    before_free="$(snapshot_value "$context_id" BEFORE free_frames)"
+    after_free="$(snapshot_value "$context_id" AFTER free_frames)"
+    before_used="$(snapshot_value "$context_id" BEFORE used_frames)"
+    after_used="$(snapshot_value "$context_id" AFTER used_frames)"
+    if [[ "$after_free" -le "$before_free" || "$after_used" -ge "$before_used" ]]; then
+        echo "ERROR: allocator did not reclaim pages for context $context_id: free $before_free->$after_free, used $before_used->$after_used" >&2
+        exit 1
+    fi
+    echo "Allocator reclamation verified for context $context_id: free_frames $before_free->$after_free; used_frames $before_used->$after_used"
+}
+
+require_next() {
+    local marker="$1"
+    local line
+    line="$(awk -v marker="$marker" -v previous_line="$previous_line" \
+        'NR > previous_line && index($0, marker) { print NR; exit }' "$QEMU_LOG")"
     if [[ -z "$line" || "$line" -le "$previous_line" ]]; then
-        echo "ERROR: ForceKill lifecycle marker is missing or out of order: $marker" >&2
+        echo "ERROR: lifecycle marker missing or out of order after line $previous_line: $marker" >&2
         exit 1
     fi
     previous_line="$line"
+}
+
+# Partial creation failures must leave both registries unchanged and
+# return the allocator to its pre-context state.
+for stage in 1 2 3; do
+    spawn_marker="ARMV7: CONTEXT SPAWN FAILPOINT CLEAN stage=$stage"
+    table_marker="ARMV7: PROC CREATE FAILPOINT HANDLE TABLE CLEAN stage=$stage"
+    assert_equal_fields "$spawn_marker" contexts_before contexts_after
+    assert_reclaimed_fields "$spawn_marker"
+    assert_equal_fields "$table_marker" handles_before handles_after
+    assert_equal_fields "$table_marker" contexts_before contexts_after
 done
 
-echo "PASS: production ARMv7 handoff created and started a second userspace context through ProcScheme, observed its shared counter advance, requested non-self ForceKill, proved the counter frozen while the requester continued, closed all fixture handles, and observed kernel Dead/registry-removal/scheduler-switch markers."
+publish_marker="ARMV7: PROC CONTEXT HANDLE PUBLISH FAILPOINT CLEAN"
+assert_true_field "$publish_marker" registry_removed
+assert_equal_fields "$publish_marker" handles_before handles_after
+assert_equal_fields "$publish_marker" contexts_before contexts_after
+assert_reclaimed_fields "$publish_marker"
+
+config_marker="ARMV7: PROC ADDRSPACE CONFIG FAILPOINT CLEAN"
+assert_equal_fields "$config_marker" source_refs_before source_refs_after
+assert_true_field "$config_marker" handle_unchanged
+assert_true_field "ARMV7: PROC ADDRSPACE CONFIG INVALID SOURCE REJECTED" unchanged
+
+# Failed fd publication and failed configuration each close their final
+# unstarted-context handle, remove one registry entry, and reclaim its pages.
+assert_all_rows_decrement "ARMV7: UNSCHEDULED CONTEXT REMOVED" contexts_before contexts_after
+assert_all_rows_decrement "ARMV7: UNSCHEDULED CONTEXT REMOVED" handles_before handles_after
+count_at_least "ARMV7: UNSCHEDULED CONTEXT REMOVED" 3
+assert_reclaimed_fields "ARMV7: UNSCHEDULED CONTEXT RECLAIMED id=7"
+assert_reclaimed_fields "ARMV7: UNSCHEDULED CONTEXT RECLAIMED id=8"
+assert_reclaimed_fields "ARMV7: UNSCHEDULED CONTEXT RECLAIMED id=9"
+
+# Three independent create -> start -> non-self kill -> close cycles. The
+# address-space observer must see A (plus fd 4) still owning the shared space.
+previous_line=0
+for context_id in 10 11 12; do
+    require_next "ARMV7: USERSPACE PROC CONTEXT B STARTED"
+    require_next "ARMV7: USERSPACE PROC CONTEXT B COUNTER ADVANCED"
+    require_next "ARMV7: USERSPACE PROC CONTEXT B FORCEKILL REQUESTED"
+    require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT BEFORE id=$context_id"
+    require_next "ARMV7: USERSPACE CONTEXT STATUS DEAD id=$context_id"
+    require_next "ARMV7: USERSPACE CONTEXT REMOVED FROM SCHEDULER REGISTRY id=$context_id"
+    require_next "ARMV7: SCHEDULER SWITCHED AWAY FROM DEAD USER CONTEXT id=$context_id"
+    require_next "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN"
+    require_next "ARMV7: FRAME PAGES RETURNED TO ALLOCATOR"
+    require_next "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=$context_id remaining_strong_refs=3"
+    require_next "ARMV7: CONTEXT FIELDS RELEASED id=$context_id"
+    require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT AFTER id=$context_id"
+    require_next "ARMV7: USERSPACE PROC CONTEXT B HANDLES CLOSED"
+    count_at_least "ARMV7: CONTEXT ADDRESS SPACE OBSERVER ARMED id=$context_id present=true" 1
+    assert_reclaimed_pages "$context_id"
+done
+
+# A is the final owner. Its self-ForceKill must close the active unpositioned
+# status handle, clean the shared address space and finally destroy its Context.
+require_next "ARMV7: USERSPACE PROC CONTEXT A HANDLES CLOSED"
+require_next "ARMV7: USERSPACE PROC CONTEXT A FORCEKILL REQUESTED"
+require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT BEFORE id=2"
+require_next "ARMV7: ADDRESS SPACE FINAL OWNER RELEASED; GRANTS CLEANED"
+require_next "ARMV7: FRAME PAGES RETURNED TO ALLOCATOR"
+require_next "ARMV7: ADDRESS SPACE PAGE TABLE RETURNED TO ALLOCATOR"
+require_next "ARMV7: USERSPACE CONTEXT STATUS DEAD id=2"
+require_next "ARMV7: USERSPACE CONTEXT REMOVED FROM SCHEDULER REGISTRY id=2"
+require_next "ARMV7: SCHEDULER SWITCHED AWAY FROM DEAD USER CONTEXT id=2"
+require_next "ARMV7: CONTEXT ADDRESS SPACE REF RELEASED id=2 remaining_strong_refs=0 FINAL"
+require_next "ARMV7: CONTEXT FIELDS RELEASED id=2"
+require_next "ARMV7: CONTEXT RECLAIM SNAPSHOT AFTER id=2"
+assert_reclaimed_pages 2
+
+count_at_least "ARMV7: USERSPACE PROC CONTEXT B STARTED" 3
+count_at_least "ARMV7: USERSPACE PROC CONTEXT B COUNTER FROZEN" 3
+count_at_least "ARMV7: USERSPACE PROC CONTEXT B HANDLES CLOSED" 3
+
+echo "PASS: three B create/start/kill/close cycles reclaimed their Context resources without destroying A's shared address space; A then self-ForceKilled, released the final address-space owner, destroyed its Context, returned the page table and user pages, and passed before/after physical allocator accounting."
