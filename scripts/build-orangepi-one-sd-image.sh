@@ -2,7 +2,7 @@
 # Build a Redox-oriented SD image for the physical Orange Pi One / Allwinner H3.
 #
 # Build U-Boot SPL separately with orangepi_one_defconfig and pass that
-# board-specific u-boot-sunxi-with-spl.bin as argument four. This script
+# board-specific u-boot-sunxi-with-spl.bin as argument five. This script
 # packages the supplied payload; it does not build U-Boot.
 #
 # Layout:
