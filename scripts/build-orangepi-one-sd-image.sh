@@ -51,7 +51,7 @@ for path in usr/bin/ion usr/bin/kibi usr/bin/ls usr/bin/login; do
         exit 1
     }
 done
-for path in usr/bin/orbital usr/bin/orblogin usr/bin/launcher usr/lib/init.d/20_orbital; do
+for path in usr/bin/orbital usr/bin/orblogin usr/bin/launcher usr/lib/init.d/50_orbital.service; do
     [[ ! -e "$ROOTFS_DIR/$path" ]] || {
         echo "ERROR: desktop component found in CLI rootfs: $ROOTFS_DIR/$path" >&2
         exit 1
