@@ -58,13 +58,14 @@ SECTIONS
         __bss_end = .;
     } > RAM :data
 
-    /* Keep non-allocatable ARM ABI metadata available to readelf -A and CI. */
+    /* Exclude metadata from the physical image span used by the loader. */
+    __image_end = .;
+
+    /* Retain non-allocatable ARM ABI metadata for readelf -A and CI. */
     .ARM.attributes 0 :
     {
         KEEP(*(.ARM.attributes))
-    }
-
-    __image_end = .;
+    } :NONE
 
     /DISCARD/ :
     {
