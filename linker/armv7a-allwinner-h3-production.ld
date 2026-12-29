@@ -58,12 +58,17 @@ SECTIONS
         __bss_end = .;
     } > RAM :data
 
+    /* Keep non-allocatable ARM ABI metadata available to readelf -A and CI. */
+    .ARM.attributes 0 :
+    {
+        KEEP(*(.ARM.attributes))
+    }
+
     __image_end = .;
 
     /DISCARD/ :
     {
         *(.comment)
         *(.eh_frame)
-        *(.ARM.attributes)
     }
 }

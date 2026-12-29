@@ -151,3 +151,16 @@ The paired production bootloader/kernel test passed in [bootloader CI run 490611
 The test intentionally creates an 8-byte RedoxFtw initfs fixture. It is sufficient for the kernel's early initfs magic check and the kmain handoff, but it does not contain a valid bootstrap executable. Consequently, the fixture reaches the bootstrap_entry != 0 assertion in src/syscall/process.rs after the accepted kmain marker. This is a known post-kmain fixture boundary, not a handoff or TLBIALL failure. First userspace execution remains a separate acceptance gate.
 
 This result is single-core QEMU virt evidence. It does not claim Orange Pi One / Allwinner H3 hardware support or a complete ARMv7 Redox system.
+
+
+## ARM ELF ABI metadata retention
+
+The production QEMU-virt and Allwinner H3 loader linker scripts retain the
+non-allocatable `.ARM.attributes` section in the final ELF. It is deliberately
+kept outside the loadable PT_LOAD image: it records the toolchain's CPU and
+AAPCS attributes for static inspection, but is not copied into RAM by the
+loader. CI should capture `readelf -A` for both loader artifacts and compare
+the reported attributes with the selected `armv7a-none-eabi` compiler
+configuration. Do not infer hard-float userspace ABI from these bare-metal
+loader attributes; the separate Redox userspace target remains
+`armv7-unknown-redox` / EABI hard-float.
